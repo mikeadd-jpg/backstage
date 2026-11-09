@@ -616,8 +616,17 @@ off a shoulder in every shot; the saved row and the default were both changed on
 direction for every shot in a store: Elder Emo "no tattoos", Wallspoke "frame the map
 tight". `generateMockup` reads them server side and `suggestScene` is told to respect them,
 so a rotated scene cannot argue with them. `DEFAULT_NOTES` is the fallback until saved; a
-saved empty string means "none". The Wallspoke variations were tightened to match: a wide
-room shot left the map a small rectangle on the wall. Elder Emo is framed close the same way, in code
+saved empty string means "none".
+
+**Wallspoke's standard is one chosen shot** (the Auburn stadium print, owner's pick
+2026-11-09): straight on, never angled, the print about four fifths of the width and sitting
+slightly low with wall above it, a thin black frame under glass with a faint reflection, one
+piece of furniture and two or three objects, no people, no readable text on props. The
+camera is fixed in the store notes and `CLOSE_FRAMING`; the room is not: each of the
+`DEFAULT_VARIATIONS` names a different wall colour, furniture and light, so a batch is the
+print in several homes. The default scene leaves wall and furniture open so the variation can
+fill them. A saved `mockup_notes_wallspoke` or `mockup_scene_wallspoke` would override this
+(none existed on 2026-11-09). Elder Emo is framed close the same way, in code
 rather than notes: its own `DEFAULT_VARIATIONS` (waist up at the widest) and a
 `CLOSE_FRAMING` line that tells `suggestScene` the setting is only a blurred backdrop.
 
