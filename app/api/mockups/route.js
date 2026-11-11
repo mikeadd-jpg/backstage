@@ -21,6 +21,9 @@
 //   { action: 'attach-meta', brand, b64 }        push it into the Meta ad image library
 //   { action: 'attach-canva', brand, b64 }       upload it to the brand's Canva folder
 //   { action: 'save-scene', brand, scene }       store that brand's scene direction
+//   { action: 'maps', brand, check }             saved maps emailed in (lib/savedMaps.js);
+//                                                check reads the maps inbox first
+//   { action: 'map-remove', brand, id }          drop a saved map
 //
 // "Send everywhere" is the client calling attach (as the main image), attach-meta and
 // attach-canva in turn rather than a combined action, so a half-success reports which
@@ -42,6 +45,7 @@ import { uploadAdImage, metaAccountFor } from '../../../lib/meta.js';
 import { saveMockupDraft, getDraft, saveDraft } from '../../../lib/drafts.js';
 import { checkMockup } from '../../../lib/mockupCheck.js';
 import { uploadToCanva, canvaStatus } from '../../../lib/canva.js';
+import { mapsInbox, listSavedMaps, checkMapsInbox, removeSavedMap, isSavedMapUrl, MAP_LINE } from '../../../lib/savedMaps.js';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -138,7 +142,7 @@ export async function POST(req) {
         brand,
         imageUrl: body.imageUrl,
         scene: body.scene,
-        notes: [body.notes, sideLine(body.side)].filter(Boolean).join(' '),
+        notes: [body.notes, sideLine(body.side), isSavedMapUrl(body.imageUrl) ? MAP_LINE : ''].filter(Boolean).join(' '),
         size: body.size,
         quality: body.quality,
         variation,
@@ -231,6 +235,25 @@ export async function POST(req) {
       // Brand-prefixed for the same reason as Meta: one Canva account holds all three.
       const name = brand + '-' + (body.name || 'lifestyle.png');
       return NextResponse.json(await uploadToCanva(brand, body.b64, name));
+    }
+
+    if (body.action === 'maps') {
+      const brand = checkBrand(body.brand);
+      const inbox = await mapsInbox();
+      let check = null;
+      if (body.check && inbox.brand === brand) {
+        check = await checkMapsInbox({ timeBudgetMs: 45000 }).catch((err) => ({ error: String(err.message || err) }));
+      }
+      const { maps, rejected } = await listSavedMaps(brand);
+      return NextResponse.json({
+        inbox: inbox.brand === brand ? { address: inbox.address, mailbox: inbox.mailbox, connected: inbox.connected } : null,
+        maps, rejected, check: check && { added: check.added || 0, rejected: check.rejected || 0, error: check.error || null },
+      });
+    }
+
+    if (body.action === 'map-remove') {
+      await removeSavedMap(body.id, checkBrand(body.brand));
+      return NextResponse.json({ ok: true });
     }
 
     if (body.action === 'save-scene') {

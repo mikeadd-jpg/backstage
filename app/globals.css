@@ -412,6 +412,13 @@ body { background: var(--bg); color: var(--text); font-family: 'Inter', system-u
 .mk-picker-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
   font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 8px; }
 .mk-item:disabled { opacity: 0.45; cursor: not-allowed; }
+.mk-map { position: relative; display: flex; }
+.mk-map > .mk-item { flex: 1; min-width: 0; }
+.mk-map-x { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border-radius: 11px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--muted); font-size: 14px; line-height: 1; cursor: pointer; padding: 0; }
+.mk-map-x:hover { color: var(--red); border-color: var(--red); }
+.mk-map-x:disabled { display: none; }
+.mk-maps-note { margin-bottom: 8px; line-height: 1.5; word-break: break-word; }
 .mk-work { min-width: 0; }
 .mk-empty { padding: 8px 2px 18px; }
 .mk-jobs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr)); gap: 16px; align-items: start; }

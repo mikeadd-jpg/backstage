@@ -630,6 +630,21 @@ fill them. A saved `mockup_notes_wallspoke` or `mockup_scene_wallspoke` would ov
 rather than notes: its own `DEFAULT_VARIATIONS` (waist up at the widest) and a
 `CLOSE_FRAMING` line that tells `suggestScene` the setting is only a blurred backdrop.
 
+**Saved maps** (`lib/savedMaps.js`, owner's request 2026-11-10): a map saved off the
+Wallspoke website and emailed to `mike+maps@wallspoke.com` (`MAPS_EMAIL` overrides, `off`
+turns it off) is kept in Blob (`saved-maps/<brand>/`) and listed under "Saved maps" in the
+Mockups picker, shaped like a product with no Shopify id, so its shots go to Meta, Canva,
+Download and Drafts but never onto a listing. It is a plus address on the connected
+mike@wallspoke.com mailbox, so it needs no new user, alias or OAuth; ingest excludes it
+from its Gmail query (and skips it in the pipeline as a backstop), so it never becomes an
+inquiry. **Only the team can add maps:** the sender must be on the Users list (or
+`ADMIN_EMAIL`) with Google's `dmarc=pass` for its domain, or the mail was sent from the
+mailbox itself. Every email is recorded once in `saved_maps`, kept or turned away (the tab
+shows why for 7 days), so nothing is read twice; removing a map deletes the file and keeps
+the row. Checked after every ingest run and when the tab opens ("Check email now" too).
+The source is the bare artwork, not a framed photo, so `MAP_LINE` tells the image model to
+frame it and leave every street and label as supplied.
+
 **"Send everywhere" makes the shot the Shopify main image**, then Meta and Canva where set
 up. **Main image** is `productReorderMedia` moving the new media to position 0. A shot already
 added as a secondary image is moved (`make-main`), not uploaded twice. Once a lifestyle

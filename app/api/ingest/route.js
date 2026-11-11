@@ -10,6 +10,7 @@ import { NextResponse, after } from 'next/server';
 import { runIngest } from '../../../lib/pipeline.js';
 import { settleRenders } from '../../../lib/serverRender.js';
 import { wakeIdleBatches } from '../../../lib/recreate.js';
+import { checkMapsInbox } from '../../../lib/savedMaps.js';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -28,6 +29,8 @@ async function run() {
   after(() => settleRenders().catch((err) => console.error('settleRenders', err)));
   // Inspiration batches whose worker went quiet are restarted here too (lib/recreate.js).
   after(() => wakeIdleBatches().catch((err) => console.error('wakeIdleBatches', err)));
+  // Maps emailed to the maps address, for the Mockups tab (lib/savedMaps.js).
+  after(() => checkMapsInbox().catch((err) => console.error('checkMapsInbox', err)));
   try {
     return NextResponse.json(await runIngest());
   } catch (err) {
