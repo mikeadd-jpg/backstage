@@ -1332,7 +1332,9 @@ has to be pasted into its sheet (or into Google Ads) as well.
 - `pp-pnl/` runs in PP Profit and WS Profit (a copy of PP). Differences live in Script
   Properties: Printify or Printful by which token is set, and `META_INCLUDE_CAMPAIGNS`,
   which is required on purpose so a copied sheet can never silently count another brand's
-  Meta campaigns.
+  Meta campaigns. **Printful cost is dated by the Shopify purchase**, found through the
+  Printful order's `external_id`, not by Printful's own `created`: Wallspoke maps wait as
+  drafts until approved, often the next day, which put the cost on the approval day.
 - `ee-pnl/` is **not** the same script. EE has a `gelato_cost` column that shifts every
   letter from G onward, plus GA4 tabs and hardening for Google's 10M-cell limit. Do not
   merge it with pp-pnl on the assumption that they match; they were checked and do not.
