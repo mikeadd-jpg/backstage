@@ -13,6 +13,10 @@
       "schedule": "30 4 * * *"
     },
     {
+      "path": "/api/orders-sync",
+      "schedule": "35 4 * * *"
+    },
+    {
       "path": "/api/printers-refresh",
       "schedule": "0 5 * * 1"
     },
