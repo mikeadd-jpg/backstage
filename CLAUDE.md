@@ -1509,6 +1509,16 @@ Insights filter bar with `compare={false}`.
   Shopify's own last visit is very often a direct return to the cart; First click; Final
   visit (Shopify's `lastVisit`). Up to `MAX_VISITS` (25) visits are kept per order plus
   the last one; `momentsCount` says how many there were.
+- **"First came from" is only as old as Shopify's memory, which is 30 days.** The journey
+  holds the visits of the 30 days before the order on the same browser (longest seen:
+  29.9 days), so an email order's first click is the ad or search that brought the customer
+  in only when that happened inside the window. On 2026-12-15 it was for 18% of Elder Emo's
+  email orders and 33% of Wallspoke's; for the rest the email click is the earliest visit
+  on record. An open source lists where its orders sit at the other end of the journey
+  (`origins` in `bySource`), and the list has a "First came from" column. Klaviyo does not
+  fill the gap: its profiles carry `$source`, which is the signup form ("Wallspoke signup
+  popup", "Map editor - save design"), not the traffic source, and no first-touch UTMs.
+  Knowing the true origin of an older subscriber needs it written to the profile at signup.
 - **Revenue is `total_price` less refunds, cancelled orders left out**, as the profit sheets
   count it, and an order's day is its `created_at` in the shop's timezone.
 - **The Attribution bucket is still shown on an opened order** (`sheetSource`, ported from

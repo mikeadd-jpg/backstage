@@ -71,19 +71,31 @@ function SourceName({ k }) {
   return <span className="od-src" title={s.hint || ''}><i className="pf-dot" style={{ background: s.color }} />{s.label}</span>;
 }
 
-/** Orders, revenue, new customers and the per-campaign split for each source. */
+// The other end of the journey from the credited visit: under last click or final visit,
+// where the customer first came from; under first click, where they last came from.
+const otherEnd = (mode) => (mode === 'first' ? 'last' : 'first');
+
+/**
+ * Orders, revenue, new customers and the per-campaign split for each source, plus where
+ * the same orders sit at the other end of the journey (`origins`), which is how an email
+ * order shows the ad or search that brought the customer in the first place.
+ */
 function bySource(orders, mode) {
   const m = new Map();
+  const other = otherEnd(mode);
+  const bump = (map, key, o, extra) => {
+    let d = map.get(key);
+    if (!d) { d = { ...extra, orders: 0, revenue: 0 }; map.set(key, d); }
+    d.orders += 1; d.revenue += o.rev;
+  };
   for (const o of orders) {
     const c = o[mode];
     let e = m.get(c.k);
-    if (!e) { e = { key: c.k, orders: 0, revenue: 0, fresh: 0, known: 0, details: new Map() }; m.set(c.k, e); }
+    if (!e) { e = { key: c.k, orders: 0, revenue: 0, fresh: 0, known: 0, details: new Map(), origins: new Map() }; m.set(c.k, e); }
     e.orders += 1; e.revenue += o.rev;
     if (o.idx != null) { e.known += 1; if (o.idx <= 1) e.fresh += 1; }
-    const dk = c.d || '';
-    let d = e.details.get(dk);
-    if (!d) { d = { detail: dk, orders: 0, revenue: 0 }; e.details.set(dk, d); }
-    d.orders += 1; d.revenue += o.rev;
+    bump(e.details, c.d || '', o, { detail: c.d || '' });
+    bump(e.origins, o[other].k, o, { key: o[other].k });
   }
   return m;
 }
@@ -198,6 +210,23 @@ function SourceBreakdown({ orders, mode, filter, setFilter }) {
                           </tr>
                         );
                       })}
+                      {open && (
+                        <>
+                          <tr className="od-origin-head">
+                            <td colSpan={7}>{mode === 'first' ? 'Where these orders were last clicked from' : 'Where these customers first came from (earliest visit on record)'}</td>
+                          </tr>
+                          {[...r.origins.values()].sort((a, b) => b.revenue - a.revenue).map((x) => (
+                            <tr key={x.key} className="od-origin-row">
+                              <td>{x.key === r.key
+                                ? <span className="od-none">{mode === 'first' ? 'Still ' + s.label : 'Nothing earlier on record: ' + s.label + ' is the first visit'}</span>
+                                : <SourceName k={x.key} />}</td>
+                              <td>{x.orders.toLocaleString()}</td><td>{pct(share(x.orders, r.orders))}</td>
+                              <td>{usd(x.revenue)}</td><td>{pct(share(x.revenue, r.revenue))}</td>
+                              <td className="od-wide">{usd(x.orders ? x.revenue / x.orders : null, 2)}</td><td className="od-wide" />
+                            </tr>
+                          ))}
+                        </>
+                      )}
                     </Fragment>
                   );
                 })}
@@ -210,7 +239,7 @@ function SourceBreakdown({ orders, mode, filter, setFilter }) {
           </tbody>
         </table>
       </div>
-      <div className="pf-sub">Pick a source to see its campaigns and list its orders. Shares inside an open source are of that source.</div>
+      <div className="pf-sub">Pick a source to see its campaigns, where its customers first came from, and its orders. Shares inside an open source are of that source.</div>
     </div>
   );
 }
@@ -504,6 +533,9 @@ export default function Orders() {
                                 </div>
                                 <div className="od-card-sub">{placed(o.at)} · {o.n ? o.n + (o.n === 1 ? ' visit' : ' visits') : o.ready ? 'no visit' : 'visits pending'} · {customer(o.idx)}</div>
                                 <div className="od-card-src"><SourceName k={c.k} /><span className="od-card-shop">{c.d}</span></div>
+                                {o[otherEnd(mode)].k !== c.k && (
+                                  <div className="od-card-origin">{mode === 'first' ? 'Last click' : 'First came from'} <SourceName k={o[otherEnd(mode)].k} /></div>
+                                )}
                               </button>
                               {open && <OrderDetail o={o} />}
                             </div>
@@ -514,7 +546,9 @@ export default function Orders() {
                         <table className="pf-table od-table">
                           <thead>
                             <tr>
-                              <th>Order</th><th>Placed</th><th>Total</th><th>Source</th><th>Campaign or detail</th>
+                              <th>Order</th><th>Placed</th><th>Total</th><th>Source</th>
+                              <th title="The other end of the journey from the credited visit, as far back as Shopify's 30 days go">{mode === 'first' ? 'Last click' : 'First came from'}</th>
+                              <th>Campaign or detail</th>
                               <th>Visits</th><th title="From the first visit to the order">Time to buy</th><th>Customer</th><th>Landing page</th>
                             </tr>
                           </thead>
@@ -535,13 +569,14 @@ export default function Orders() {
                                     <td>{placed(o.at)}</td>
                                     <td>{usd(o.total, 2)}</td>
                                     <td><SourceName k={c.k} /></td>
+                                    <td>{o[otherEnd(mode)].k !== c.k ? <SourceName k={o[otherEnd(mode)].k} /> : <span className="od-none" title="No visit from anywhere else on record">same</span>}</td>
                                     <td title={c.d}>{c.d || <span className="od-none">—</span>}</td>
                                     <td>{o.n || <span className="od-none" title={o.ready ? 'Shopify linked no storefront visit' : 'Shopify is still working out the visits'}>{o.ready ? '—' : 'pending'}</span>}</td>
                                     <td>{o.mins == null ? <span className="od-none">—</span> : dur(o.mins)}</td>
                                     <td>{customer(o.idx)}</td>
                                     <td title={c.land}>{c.land || <span className="od-none">—</span>}</td>
                                   </tr>
-                                  {open && <tr className="od-detail-tr"><td colSpan={9}><OrderDetail o={o} /></td></tr>}
+                                  {open && <tr className="od-detail-tr"><td colSpan={10}><OrderDetail o={o} /></td></tr>}
                                 </Fragment>
                               );
                             })}
@@ -561,7 +596,10 @@ export default function Orders() {
                 Sources are read off each visit's UTMs, referrer and, where Shopify kept the full link, its click ids. A Google
                 product listing click counts as Shopping ads only when the link carried a Google Ads click id, and as a free
                 listing when it carried none; Shopify keeps the full link for one visit per order, so a listing click it did not
-                keep is shown as not recorded rather than guessed. Revenue is the order total less refunds, cancelled orders left
+                keep is shown as not recorded rather than guessed. Shopify remembers the visits of the 30 days before an order,
+                so "first came from" is the earliest visit in that window on the same browser, not always how the customer
+                first found the store: an email click with nothing before it means the earlier visit is too old or was on
+                another device. Revenue is the order total less refunds, cancelled orders left
                 out, as in the profit sheets. The Attribution tab uses its own seven buckets, shown on each opened order.
               </div>
             </div>
