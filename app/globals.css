@@ -1113,6 +1113,8 @@ body { background: var(--bg); color: var(--text); font-family: 'Inter', system-u
 .od-badge { font-size: 10px; font-weight: 700; letter-spacing: 0.4px; text-transform: uppercase; color: var(--muted);
   border: 1px solid var(--line-strong); border-radius: 4px; padding: 1px 6px; background: var(--surface); }
 .od-badge.credit { color: #fff; background: var(--action); border-color: var(--action); }
+.od-badge.kl { color: var(--emerald); background: var(--emerald-bg); border-color: transparent; }
+.od-kt { margin-left: 6px; }
 .od-kv { margin: 6px 0 0; display: grid; gap: 2px; }
 .od-kv div { display: grid; grid-template-columns: 136px minmax(0, 1fr); gap: 8px; font-size: 12px; }
 .od-kv dt { color: var(--faint); }

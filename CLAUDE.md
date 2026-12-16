@@ -1518,7 +1518,32 @@ Insights filter bar with `compare={false}`.
   (`origins` in `bySource`), and the list has a "First came from" column. Klaviyo does not
   fill the gap: its profiles carry `$source`, which is the signup form ("Wallspoke signup
   popup", "Map editor - save design"), not the traffic source, and no first-touch UTMs.
-  Knowing the true origin of an older subscriber needs it written to the profile at signup.
+- **First Touch fills that gap from the day its script is published**
+  (`themes/shared/snippets/backstage-first-touch.liquid`, pasted by hand into each theme;
+  `orderFirstTouches` in `lib/klaviyo.js`; `attachFirstTouches` in `lib/orderStore.js`). The
+  storefront script stores a browser's first landing (UTMs, click id names, referrer, page)
+  and, once Klaviyo knows the visitor, records it as a "First Touch" event on the profile.
+  The sync finds each new order's profile through Klaviyo's Placed Order event (`$event_id`
+  is the Shopify order id), takes the profile's earliest First Touch and keeps it on the
+  order (`data.firstTouch`, with `ftChecked` so an order is looked up once); `journeyOf` in
+  `lib/orders.js` puts it in front of the visits when it is older than Shopify's first.
+  Decisions worth keeping:
+  - **An event, not profile properties**, because events are only ever added. A property
+    would be overwritten the next time the same person signs up from a new device.
+  - **A browser Klaviyo already knew at first sight, or whose first page was an email
+    link, never reports** (`skip`): its first visit here is not the person's first visit.
+    The email-link case is decided from the URL (`_kx`), since Klaviyo takes a moment to
+    identify from it and asking too early would get "anonymous".
+  - **No customer data is read**: sparse fieldsets ask for the order id and the
+    `first_touch_*` properties only, and the profile id lives in memory for the join.
+  - **It needs `events:read`** on each `<BRAND>_KLAVIYO_API_KEY`, which the original keys
+    (accounts, segments, metrics, flows) do not have, and Klaviyo keys cannot be edited: a
+    new key per account. Without it the brand's status (`orders_first_touch_<brand>` in
+    `app_settings`) carries the error, the tab says so in its footer, and nothing else
+    changes. Until a First Touch exists in an account the lookup makes one metrics call
+    and stops (`live: false`).
+  - It only ever knows people who became a Klaviyo profile in the browser they first
+    arrived in, from the day the script went live. Nothing is backfilled.
 - **Revenue is `total_price` less refunds, cancelled orders left out**, as the profit sheets
   count it, and an order's day is its `created_at` in the shop's timezone.
 - **The Attribution bucket is still shown on an opened order** (`sheetSource`, ported from

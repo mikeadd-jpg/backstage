@@ -293,6 +293,7 @@ function VisitLine({ v, prevAt }) {
         <div className="od-visit-head">
           <SourceName k={v.key} />
           {v.detail && <span className="od-visit-detail">{v.detail}</span>}
+          {v.klaviyo && <span className="od-badge kl" title="Recorded on the customer's Klaviyo profile when they first visited, before Shopify's 30 days">From Klaviyo</span>}
           {v.isFirst && <span className="od-badge">First click</span>}
           {v.isLast && <span className="od-badge credit">Last click</span>}
           {v.isFinal && <span className="od-badge">Final visit</span>}
@@ -310,6 +311,7 @@ function OrderDetail({ o }) {
   if (error) return <div className="approve-error">{error}</div>;
   if (!data) return <div className="od-detail-loading">Loading the visits…</div>;
   const vs = data.visits;
+  const seen = vs.filter((v) => !v.klaviyo).length;   // visits Shopify recorded, apart from the Klaviyo first touch
   const firstAt = vs.length ? vs[0].at : null;
   const finalAt = vs.length ? vs[vs.length - 1].at : null;
   const mins = (a) => (a ? Math.max(0, Math.round((new Date(data.at) - new Date(a)) / 60000)) : null);
@@ -347,7 +349,8 @@ function OrderDetail({ o }) {
       {vs.length > 0 ? (
         <>
           <div className="pf-label od-visits-head">
-            {data.visitCount > vs.length ? `The first ${vs.length - 1} of ${data.visitCount} visits, and the final one` : vs.length === 1 ? 'The visit' : `All ${vs.length} visits`}
+            {data.visitCount > seen ? `The first ${seen - 1} of ${data.visitCount} visits, and the final one` : seen === 1 ? 'The visit' : `All ${seen} visits`}
+            {seen < vs.length && ', after the first touch on the Klaviyo profile'}
           </div>
           <ol className="od-visits">
             {vs.map((v, i) => <VisitLine key={i} v={v} prevAt={i ? vs[i - 1].at : null} />)}
@@ -436,6 +439,13 @@ export default function Orders() {
   const firstDays = brands.map((b) => sync[b.key] && sync[b.key].firstDay).filter(Boolean).sort();
   const storedFrom = firstDays[0] || null;
   const syncErrors = brands.filter((b) => sync[b.key] && sync[b.key].error);
+  // Klaviyo First Touch per brand: not connected, connected but the script has sent nothing, or working.
+  const touchNotes = brands.map((b) => {
+    const t = sync[b.key] && sync[b.key].firstTouch;
+    if (!t || !t.connected) return b.name + ': no Klaviyo key';
+    if (t.error) return b.name + ': ' + t.error;
+    return t.live ? null : b.name + ': waiting for the storefront script to record its first visitor';
+  }).filter(Boolean);
   const filterLabel = !filter ? 'All sources'
     : filter.key ? sourceOf(filter.key).label + (filter.detail != null ? ' · ' + (filter.detail || 'nothing more recorded') : '')
       : (GROUPS.find((g) => g.key === filter.group) || {}).label;
@@ -569,7 +579,10 @@ export default function Orders() {
                                     <td>{placed(o.at)}</td>
                                     <td>{usd(o.total, 2)}</td>
                                     <td><SourceName k={c.k} /></td>
-                                    <td>{o[otherEnd(mode)].k !== c.k ? <SourceName k={o[otherEnd(mode)].k} /> : <span className="od-none" title="No visit from anywhere else on record">same</span>}</td>
+                                    <td>
+                                      {o[otherEnd(mode)].k !== c.k ? <SourceName k={o[otherEnd(mode)].k} /> : <span className="od-none" title="No visit from anywhere else on record">same</span>}
+                                      {o.kt && mode !== 'first' && <span className="od-badge kl od-kt" title="From the customer's Klaviyo profile, older than Shopify's 30 days">Klaviyo</span>}
+                                    </td>
                                     <td title={c.d}>{c.d || <span className="od-none">—</span>}</td>
                                     <td>{o.n || <span className="od-none" title={o.ready ? 'Shopify linked no storefront visit' : 'Shopify is still working out the visits'}>{o.ready ? '—' : 'pending'}</span>}</td>
                                     <td>{o.mins == null ? <span className="od-none">—</span> : dur(o.mins)}</td>
@@ -599,9 +612,13 @@ export default function Orders() {
                 keep is shown as not recorded rather than guessed. Shopify remembers the visits of the 30 days before an order,
                 so "first came from" is the earliest visit in that window on the same browser, not always how the customer
                 first found the store: an email click with nothing before it means the earlier visit is too old or was on
-                another device. Revenue is the order total less refunds, cancelled orders left
+                another device. Where the storefront script has recorded a First Touch on the customer's Klaviyo profile,
+                that older visit is used instead and marked Klaviyo. Revenue is the order total less refunds, cancelled orders left
                 out, as in the profit sheets. The Attribution tab uses its own seven buckets, shown on each opened order.
               </div>
+              {touchNotes.length > 0 && (
+                <div className="pf-sub em-foot">Older first visits from Klaviyo are not in yet for every store. {touchNotes.join('. ')}.</div>
+              )}
             </div>
           )}
         </>
