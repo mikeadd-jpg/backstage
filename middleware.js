@@ -7,7 +7,7 @@
 //
 // Allowed through without a session:
 //   - /login and the /api/auth/* routes, or you could never sign in
-//   - /api/ingest, /api/scan, /api/email-snapshot and /api/printers-refresh, the cron
+//   - /api/ingest, /api/scan, /api/email-snapshot, /api/printers-refresh and /api/orders-sync, the cron
 //     endpoints, which authenticate with their own secret headers (x-ingest-key or the
 //     Vercel Bearer token)
 //   - /api/inspiration-refresh, the competitor ads cron, same secrets as the others
@@ -23,7 +23,7 @@ import { readSession, SESSION_COOKIE } from './lib/session.js';
 
 const PUBLIC_PATHS = [
   '/login', '/api/auth',
-  '/api/ingest', '/api/scan', '/api/email-snapshot', '/api/printers-refresh', '/api/inspiration-refresh',
+  '/api/ingest', '/api/scan', '/api/email-snapshot', '/api/printers-refresh', '/api/inspiration-refresh', '/api/orders-sync',
   '/api/inspiration/capture', '/api/recreate/worker',
   '/api/mcp', '/api/oauth', '/.well-known',
 ];

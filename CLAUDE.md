@@ -112,7 +112,7 @@ while typing. Shared brand and status display constants are in `app/ui.js`.
 
 ## Entry points
 
-Five crons in `vercel.json`, all exempt from the sign-in gate because they carry
+Six crons in `vercel.json`, all exempt from the sign-in gate because they carry
 their own auth:
 
 | Route | Schedule | Auth |
@@ -120,6 +120,7 @@ their own auth:
 | `/api/ingest` | every 20 min | GET: `x-vercel-cron` header or `Authorization: Bearer $CRON_SECRET`. POST: `x-ingest-key: $INGEST_SECRET` |
 | `/api/scan` | every 4 hours | same |
 | `/api/email-snapshot` | daily 04:30 UTC | same |
+| `/api/orders-sync` | daily 04:35 UTC | same |
 | `/api/printers-refresh` | Mondays 05:00 UTC | same |
 | `/api/inspiration-refresh` | daily 11:00 UTC | same |
 
@@ -1457,24 +1458,109 @@ Shopify's own Sessions and Conversion reports. Owners only, through the `traffic
   cost throttle), cached in `insights_cache` for an hour (a week for past ranges). The
   comparison period asks for `lite=1`: channels and totals only.
 
-## Orders tab (`lib/orders.js`, `/api/orders`, `app/Orders.jsx`)
+## Orders tab (`lib/orders.js`, `lib/orderStore.js`, `lib/orderSources.js`, `/api/orders`, `app/Orders.jsx`)
 
-The newest 50 orders per brand (`ORDER_LIMIT`) in the chosen period, with where each came
-from. Owners only, through the `orders` area. Shares the Insights filter bar with
-`compare={false}`, since there are no deltas. Read live from Shopify on every load, no cache.
+Every order in the chosen period with where it came from: orders and revenue by source
+(with each one's share of both), each source opening to its campaigns, and each order
+opening to every visit behind it. Owners only, through the `orders` area. Shares the
+Insights filter bar with `compare={false}`.
 
-- **Shopify source is `customerJourneySummary`**, the same "Conversion summary" as on an
-  order in the Shopify admin: first and last visit, each with source, source type, landing
-  page, referrer and parsed UTMs. UTMs fall back to the landing page's query string when
-  Shopify has none. Orders with no storefront visit (drafts, Shop app) show "no visit".
-- **Sales channel** is `channelInformation` / `sourceName`: where the order was placed,
-  not where the customer came from. Different question, both shown.
-- **The Attribution column is `orderSource_` from `sheets/pp-pnl`, ported** to
-  `sheetSource()`, run on the last visit (the order's `landing_site` / `referring_site`),
-  so a row can be checked against the Attribution tab. Change one, change the other.
-- No customer fields are queried. The order name links to the Shopify admin.
-- The apps lack `read_all_orders`, so periods reaching past 60 days come back short; the
-  tab says so. Visit data needs Level 2 protected customer data, same as Traffic.
+- **Orders are stored, not read live** (`order_journeys`, `lib/orderStore.js`). The apps
+  lack `read_all_orders`, so Shopify returns only the last 60 days, and the tab used to
+  read the newest 50 per brand per load. The first sync (2026-12-15) copied everything
+  Shopify would give, back to 2026-10-17; from then on history only grows. A sync is two
+  parts under a per-brand lease (`order_sync`): catch up on orders updated since the last
+  one (plus recent orders whose journey was not `ready`), and a backfill that walks back
+  from now and saves how far it got after every page. The tab syncs when it opens and the
+  copy is over 3 minutes old; the daily `/api/orders-sync` cron covers days nobody looks,
+  which matters because an order never copied inside 60 days cannot be fetched later.
+  "Ask Shopify for older orders" (`reopenBackfill`) is for after the scope is granted.
+- **The source is worked out when an order is read, never stored** (`lib/orderSources.js`,
+  pure, shared with the client), so changing a rule re-reads history. No customer fields
+  are stored: `customerOrderIndex` is only "their 1st, 2nd order".
+- **A visit's `landingPage` comes back from GraphQL with its query string removed.** UTMs
+  survive (parsed into `utmParameters`); click ids do not. The first version of this tab
+  ran the sheet's rule over that stripped URL, so anything identified only by its UTMs and
+  no referrer (ChatGPT, half of Meta's ads) fell into Direct. Don't classify from
+  `landingPage` alone.
+- **Click ids come from the REST order's `landing_site`**, the only copy of the landing URL
+  with its query string, cut by Shopify at 255 characters. It is one URL per order and
+  belongs to whichever visit set Shopify's landing cookie (first, last or one in between,
+  checked on real orders), so `attachLanding` matches it to its visit by UTMs (or by page
+  for an untagged link) and only that visit's click ids are known. A campaign id that is
+  the last thing on a cut link is dropped rather than shown short.
+- **Google Shopping: paid or free is decided by the click id, not the UTMs.** Shopify's
+  Google app writes `utm_source=google&utm_medium=product_sync&utm_campaign=sag_organic`
+  into the product feed, and free listings and Shopping / Performance Max ads both use that
+  feed link, so "sag_organic" says nothing. A listing click with `gclid`, `gbraid`,
+  `wbraid`, `gad_source` or `gad_campaignid` is `google_shopping_ads`; with the link known
+  and none of them, `google_free`; with the link not kept, `google_shopping_unknown`, its
+  own row rather than a guess. On 2026-12-15 Wallspoke's last 30 days were 34 paid, 0 free,
+  1 unknown: its Shopping orders are ads. `gad_campaignid` is the Google Ads campaign id
+  shown as the campaign.
+- **Other rules worth knowing:** `utm_source=chatgpt.com` (medium `feed` is ChatGPT's
+  shopping results, none is a link in an answer) is ChatGPT, `chatgpt_ads` its ads; a link
+  with Klaviyo's `_kx` id and no UTMs is Klaviyo (83 Elder Emo orders in 30 days, which the
+  sheet counts as Direct); `srsltid` alone is an organic Google result Merchant Center
+  tagged; visits "from" shopify.com, PayPal or Amazon Pay are checkout hops, not sources;
+  the Gmail app as referrer is email.
+- **Three ways to credit an order** (`creditVisits`): Last click (default) is the most
+  recent visit that came from somewhere, Direct only when every visit was direct, since
+  Shopify's own last visit is very often a direct return to the cart; First click; Final
+  visit (Shopify's `lastVisit`). Up to `MAX_VISITS` (25) visits are kept per order plus
+  the last one; `momentsCount` says how many there were.
+- **"First came from" is only as old as Shopify's memory, which is 30 days.** The journey
+  holds the visits of the 30 days before the order on the same browser (longest seen:
+  29.9 days), so an email order's first click is the ad or search that brought the customer
+  in only when that happened inside the window. On 2026-12-15 it was for 18% of Elder Emo's
+  email orders and 33% of Wallspoke's; for the rest the email click is the earliest visit
+  on record. An open source lists where its orders sit at the other end of the journey
+  (`origins` in `bySource`), and the list has a "First came from" column. Klaviyo does not
+  fill the gap: its profiles carry `$source`, which is the signup form ("Wallspoke signup
+  popup", "Map editor - save design"), not the traffic source, and no first-touch UTMs.
+- **First Touch fills that gap from the day its script is published**
+  (`themes/shared/snippets/backstage-first-touch.liquid`, pasted by hand into each theme;
+  `orderFirstTouches` in `lib/klaviyo.js`; `attachFirstTouches` in `lib/orderStore.js`). The
+  storefront script stores a browser's first landing (UTMs, click id names, referrer, page)
+  and, once Klaviyo knows the visitor, records it as a "First Touch" event on the profile.
+  The sync finds each new order's profile through Klaviyo's Placed Order event (`$event_id`
+  is the Shopify order id), takes the profile's earliest First Touch and keeps it on the
+  order (`data.firstTouch`, with `ftChecked` so an order is looked up once); `journeyOf` in
+  `lib/orders.js` puts it in front of the visits when it is older than Shopify's first.
+  Decisions worth keeping:
+  - **An event, not profile properties**, because events are only ever added. A property
+    would be overwritten the next time the same person signs up from a new device.
+  - **A browser Klaviyo already knew at first sight, or whose first page was an email
+    link, never reports** (`skip`): its first visit here is not the person's first visit.
+    The email-link case is decided from the URL (`_kx`), since Klaviyo takes a moment to
+    identify from it and asking too early would get "anonymous".
+  - **No customer data is read**: sparse fieldsets ask for the order id and the
+    `first_touch_*` properties only, and the profile id lives in memory for the join.
+  - **It needs `events:read`** on each `<BRAND>_KLAVIYO_API_KEY`, which the original keys
+    (accounts, segments, metrics, flows) do not have, and Klaviyo keys cannot be edited: a
+    new key per account. Without it the brand's status (`orders_first_touch_<brand>` in
+    `app_settings`) carries the error, the tab says so in its footer, and nothing else
+    changes. Until a First Touch exists in an account the lookup makes one metrics call
+    and stops (`live: false`).
+  - It only ever knows people who became a Klaviyo profile in the browser they first
+    arrived in, from the day the script went live. Nothing is backfilled.
+- **Revenue is `total_price` less refunds, cancelled orders left out**, as the profit sheets
+  count it, and an order's day is its `created_at` in the shop's timezone.
+- **The Attribution bucket is still shown on an opened order** (`sheetSource`, ported from
+  `orderSource_` in `sheets/pp-pnl`, now fed the same `landing_site` / `referring_site` the
+  sheet reads, so it finally matches). Change one, change the other. The sheet's rule and
+  this tab's differ on purpose: the sheet has seven buckets and puts ChatGPT in Referral
+  and untagged Klaviyo links in Direct.
+- **Shopify has no session length.** A visit has a start time and a source, nothing else,
+  so "time on site" is shown as the time from the start of the final visit to the order,
+  beside first visit to order and the visit count. Marketing events (`marketingEvent`)
+  would need `read_marketing_events`, which the apps don't have.
+- One request per period returns every order as a compact row (first and final visit left
+  out when they are the last-click visit); brand toggles, the credit rule, the source
+  filter and search work on the device, the list shows 100 at a time, and an order's visits
+  are fetched when it is opened (`?brand=&id=`). The CSV carries all three credits.
+- The first backfill that does not fit in the request (12s) carries on in `after()` and the
+  tab polls; `/api/orders` asks for 300s for that.
 
 ## Remote MCP server (`lib/mcp.js`, `app/api/mcp/route.js`)
 
@@ -1609,7 +1695,8 @@ made to work around limits that do not apply:
 the three: it has no batching and no time budget at all, so hitting a ceiling loses the
 entire run rather than degrading.
 
-`/api/builder` and `/api/printers-refresh` ask for 300 too, for the printer catalog rebuild.
+`/api/builder` and `/api/printers-refresh` ask for 300 too, for the printer catalog rebuild,
+and `/api/orders` and `/api/orders-sync` for the order backfill.
 Still on 60: `/api/mcp`. `/api/ads` and `/api/ads/video-upload` ask for 120. `/api/renders`
 asks for 800, so building the render snapshot inside `after()` can never be cut short.
 The builder's prepare-then-one-build-per-product split predates the 300s limit, but it has

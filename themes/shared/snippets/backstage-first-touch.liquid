@@ -1,0 +1,121 @@
+{%- comment -%}
+  Backstage first touch: remembers how a visitor first reached the store and hands it to
+  Klaviyo once Klaviyo knows who they are, as a "First Touch" event on their profile.
+
+  Why: Shopify links an order only to the visits of the 30 days before it, on the same
+  browser. Someone who arrives from an ad, joins the list and buys from an email six weeks
+  later (or on another device) shows up as a Klaviyo order with nothing before it. The
+  profile is the one thing that follows the person, so the source is written there, and
+  Backstage's Orders tab reads it back for each order (lib/klaviyo.js, orderFirstTouches).
+
+  What it does, in order:
+    1. On a browser's first page here, stores the landing link's UTMs, the names of its
+       click ids, the referring site and the page, in localStorage. Nothing personal.
+    2. Asks Klaviyo whether this browser is already a known profile. If it is (an existing
+       subscriber), or the first page was itself an email link, the stored touch is marked
+       as not theirs to report: their real first visit happened before this browser was seen.
+    3. If the browser was anonymous and later becomes known (a signup form, a saved map,
+       an email click in this same browser), sends the stored touch once.
+
+  An event, not profile properties, on purpose: events are only ever added, so a later
+  device can never overwrite the first one. Backstage takes the earliest.
+
+  Install: add this file as snippets/backstage-first-touch.liquid and render it (the
+  render tag, with the name 'backstage-first-touch') just before the closing body tag in
+  layout/theme.liquid. The same file works in all three stores. See themes/shared/README.md.
+{%- endcomment -%}
+<script>
+(function () {
+  var KEY = 'bs_first_touch';
+  var EVENT = 'First Touch';
+  var IDS = ['gclid', 'gbraid', 'wbraid', 'gad_source', 'gad_campaignid', 'srsltid', 'fbclid', 'msclkid', 'ttclid', '_kx'];
+  var ls;
+  try { ls = window.localStorage; ls.getItem(KEY); } catch (e) { return; }   // storage blocked: nothing to do
+
+  function load() { try { return JSON.parse(ls.getItem(KEY) || 'null'); } catch (e) { return null; } }
+  function save(t) { try { ls.setItem(KEY, JSON.stringify(t)); } catch (e) { /* full or blocked */ } }
+  function clip(s) { return String(s || '').slice(0, 150); }
+
+  // Stores that ask for consent (the UK) say so through Shopify's privacy API.
+  function allowed() {
+    try {
+      var p = window.Shopify && window.Shopify.customerPrivacy;
+      return !p || typeof p.analyticsProcessingAllowed !== 'function' || p.analyticsProcessingAllowed();
+    } catch (e) { return true; }
+  }
+
+  function record() {
+    var q;
+    try { q = new URLSearchParams(window.location.search); } catch (e) { return null; }
+    var ref = '';
+    try { ref = document.referrer ? new URL(document.referrer).hostname.replace(/^www\./, '') : ''; } catch (e) { ref = ''; }
+    if (ref === window.location.hostname.replace(/^www\./, '')) ref = '';
+    var ids = [];
+    for (var i = 0; i < IDS.length; i++) if (q.has(IDS[i])) ids.push(IDS[i]);
+    var t = {
+      at: new Date().toISOString(),
+      source: clip(q.get('utm_source')), medium: clip(q.get('utm_medium')), campaign: clip(q.get('utm_campaign')),
+      content: clip(q.get('utm_content')), term: clip(q.get('utm_term')),
+      referrer: clip(ref), landing: clip(window.location.pathname), ids: ids.join(','),
+      gad_campaign: clip(q.get('gad_campaignid')),
+      state: 'new'   // new -> anon (was anonymous when first seen) -> sent, or skip
+    };
+    // Arriving on an email or text link means Klaviyo already has this person, and it
+    // takes Klaviyo a moment to say so, so this is decided here and not by asking it.
+    var med = t.medium.toLowerCase(), src = t.source.toLowerCase();
+    if (q.has('_kx') || /^(email|e-mail|sms|mms|newsletter)$/.test(med) || /^(klaviyo|shopify_email|attentive|postscript)$/.test(src)) t.state = 'skip';
+    save(t);
+    return t;
+  }
+
+  function whenKlaviyo(fn, tries) {
+    var k = window.klaviyo;
+    if (k && typeof k.isIdentified === 'function' && typeof k.track === 'function') return fn(k);
+    if ((tries || 0) < 40) setTimeout(function () { whenKlaviyo(fn, (tries || 0) + 1); }, 500);
+  }
+
+  function send(k, t) {
+    k.track(EVENT, {
+      first_touch_at: t.at, first_touch_source: t.source, first_touch_medium: t.medium,
+      first_touch_campaign: t.campaign, first_touch_content: t.content, first_touch_term: t.term,
+      first_touch_referrer: t.referrer, first_touch_landing: t.landing, first_touch_ids: t.ids,
+      first_touch_gad_campaign: t.gad_campaign
+    });
+    t.state = 'sent';
+    save(t);
+  }
+
+  // Decide what this browser's stored touch is worth now that Klaviyo can say who it is.
+  function settle() {
+    whenKlaviyo(function (k) {
+      Promise.resolve(k.isIdentified()).then(function (known) {
+        var t = load();
+        if (!t || t.state === 'sent' || t.state === 'skip') return;
+        if (t.state === 'new') {
+          // First look. Already known means their first visit predates this browser.
+          t.state = known ? 'skip' : 'anon';
+          save(t);
+          return;
+        }
+        if (t.state === 'anon' && known) send(k, t);
+      }).catch(function () { /* Klaviyo unavailable; the next page tries again */ });
+    });
+  }
+
+  function start() {
+    if (!allowed()) return;
+    if (!load()) record();
+    settle();
+  }
+
+  start();
+  // Consent given after the page loaded.
+  document.addEventListener('visitorConsentCollected', start);
+  // A Klaviyo form was submitted: the browser becomes a known profile a moment later.
+  window.addEventListener('klaviyoForms', function (e) {
+    if (!e || !e.detail || e.detail.type !== 'submit') return;
+    var n = 0;
+    var timer = setInterval(function () { settle(); if (++n >= 8) clearInterval(timer); }, 1500);
+  });
+})();
+</script>

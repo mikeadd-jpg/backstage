@@ -370,3 +370,39 @@ CREATE TABLE IF NOT EXISTS brief_templates (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (brand, name)
 );
+
+-- ===== Orders tab (lib/orderStore.js) =====
+-- Every order with the visits Shopify links to it, kept here because Shopify only returns
+-- the last 60 days to these apps (no read_all_orders) and because the tab needs every
+-- order in a period, not a page of 50. No customer fields: `data` holds the sales
+-- channel, discount codes, the order's own landing_site / referring_site (the only copy
+-- of the landing URL with its click ids) and the journey (first, last and up to 25
+-- visits). The source an order is credited to is worked out when it is read
+-- (lib/orderSources.js), so changing a rule re-reads history instead of rewriting it.
+CREATE TABLE IF NOT EXISTS order_journeys (
+  brand       TEXT NOT NULL,            -- brand key: elderemo | poppunks | wallspoke
+  order_id    BIGINT NOT NULL,          -- Shopify's numeric order id
+  name        TEXT NOT NULL,            -- "#1433"
+  created_at  TIMESTAMPTZ NOT NULL,
+  day         DATE NOT NULL,            -- created_at in the shop's timezone, as Shopify counts days
+  cancelled   BOOLEAN NOT NULL DEFAULT false,
+  total       NUMERIC NOT NULL DEFAULT 0,   -- total_price, as the profit sheets count revenue
+  refunded    NUMERIC NOT NULL DEFAULT 0,
+  currency    TEXT,
+  data        JSONB NOT NULL DEFAULT '{}'::jsonb,
+  synced_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (brand, order_id)
+);
+CREATE INDEX IF NOT EXISTS order_journeys_day_idx ON order_journeys (brand, day);
+
+-- Where each brand's copy stands. synced_at: orders changed since then are re-read.
+-- floor_at: every order created at or after it is stored; the first sync walks it back
+-- until Shopify has no more (backfill_done). lease_until stops two syncs overlapping.
+CREATE TABLE IF NOT EXISTS order_sync (
+  brand         TEXT PRIMARY KEY,
+  synced_at     TIMESTAMPTZ,
+  floor_at      TIMESTAMPTZ,
+  backfill_done BOOLEAN NOT NULL DEFAULT false,
+  lease_until   TIMESTAMPTZ,
+  error         TEXT
+);
