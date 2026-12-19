@@ -51,6 +51,14 @@
  * over the API. Leave the tab empty to use API values everywhere.
  *
  * CHANGELOG
+ *   2026-12: orderSource_: a link with Klaviyo's _kx and no utm_source / utm_medium is
+ *            email (was direct), and gad_source / gad_campaignid mean Google Ads like a
+ *            click id (a Shopping ad whose click id was cut off was organic search). No
+ *            column changed. Days are restated as they are re-pulled: runDaily covers the
+ *            trailing 30; for older days run resetChannelBackfill(), then backfillChannels().
+ *            backfillChannels: a day Shopify returns fewer orders for than daily_pnl
+ *            records is now skipped, so the partly returned day at the 60 day edge can no
+ *            longer get the month behind it written as zeros.
  *   2026-10: added printful_cost (K) and google_spend (L). They sit AFTER last_updated
  *            on purpose: every dashboard formula addresses daily_pnl by column letter,
  *            so appending keeps A..J exactly where they were. Profit is now
@@ -1768,12 +1776,18 @@ const CHANNEL_CHECKPOINT_KEY = 'channel_backfill_cursor';
  *
  *   meta      Meta ads: a Meta utm_source with a paid (or no) utm_medium. Elder Emo's ads
  *             carry paid_social / paid; PopPunks' carry utm_source=facebook alone.
- *   google    Google Ads: gclid / gbraid / wbraid, or utm_source=google with a paid medium.
+ *   google    Google Ads: gclid / gbraid / wbraid / gad_source / gad_campaignid on the link, or
+ *             utm_source=google with a paid medium. Shopify cuts landing_site at 255
+ *             characters, and on product listing links the gad_ parameters come before
+ *             the click id, so they stand in for a click id that was cut off.
  *   social    Organic social: Facebook / Instagram visits that aren't tagged as ads (link in
  *             bio, posts, utm_medium=social), including a bare fbclid, which Facebook adds
  *             to organic clicks too.
- *   search    Organic search, including Google's free Shopping listings (product_sync).
- *   email     Email and SMS by utm_medium or a known sender in utm_source.
+ *   search    Organic search, including Google's free Shopping listings (product_sync with
+ *             none of the Google Ads parameters above; the same feed link carries the ads).
+ *   email     Email and SMS by utm_medium or a known sender in utm_source, and a link with
+ *             Klaviyo's _kx id and no utm_source / utm_medium (these were Direct until
+ *             2026-12).
  *   referral  Any other referring site or utm source (ChatGPT, Babylist, Reddit, ...).
  *   direct    No referrer and no tags, or a referrer that is this store's own site.
  */
@@ -1802,7 +1816,10 @@ function orderSource_(order) {
   const med = q.utm_medium || '';
 
   if (/^(email|e-mail|sms|newsletter|mms)$/.test(med) || /^(klaviyo|attentive|postscript|omnisend|mailchimp|shopify_email|email|sms)$/.test(src)) return 'email';
-  if ('gclid' in q || 'gbraid' in q || 'wbraid' in q || (src === 'google' && /cpc|paid|ppc/.test(med))) return 'google';
+  if ('gclid' in q || 'gbraid' in q || 'wbraid' in q || 'gad_source' in q || 'gad_campaignid' in q ||
+      (src === 'google' && /cpc|paid|ppc/.test(med))) return 'google';
+  // Klaviyo puts _kx on every link it sends, even with UTM tracking off for that message.
+  if ('_kx' in q && !src && !med) return 'email';
   const metaSrc = /^(facebook|fb|ig|instagram|meta|face)$/.test(src) || src.indexOf('site_source_name') !== -1;
   if (metaSrc) return (!med || /paid|cpc|ppc|^ads?$/.test(med)) ? 'meta' : 'social';
   if ('fbclid' in q || /(^|\.)(facebook|instagram|fb)\.com$/.test(host)) return 'social';
@@ -1895,7 +1912,12 @@ function googleColFormula_(row, col) {
  * Resumable like the other backfills: run it until it logs "Channel backfill complete."
  * It refuses to write zeros over a stretch where Shopify returns no orders but daily_pnl
  * shows some, which is what happens past 60 days when the Shopify app lacks the
- * read_all_orders scope.
+ * read_all_orders scope. A single day is held to the same test: the day at the 60 day edge
+ * comes back in part, so its chunk is not empty, and the days behind it would be zeroed.
+ *
+ * After a change to orderSource_, run resetChannelBackfill() first, then this. A run that
+ * stopped at the 60 day error left its checkpoint there and would resume at the same wall.
+ * The error is then the expected end: every day Shopify still returns has been rewritten.
  */
 function backfillChannels() {
   return withLock_('backfillChannels', backfillChannelsUnlocked_);
@@ -1946,10 +1968,15 @@ function backfillChannelsUnlocked_() {
     }
     const meta = fetchMetaDaily_(chunkStart, cursor, tz);
 
+    const kept = [];
     days.forEach(function (d) {
       const row = rowOf[d];
       if (!row) return;
       const s = shop[d] || {};
+      // Shopify returns the day at the 60 day edge only in part, which gets its chunk past
+      // the check above. A day with fewer orders in Shopify than daily_pnl records is left
+      // as it is, never restated from part of its orders or zeroed.
+      if ((s.shopify_orders || 0) < (ordersOf[d] || 0)) { kept.push(d); return; }
       sheet.getRange(row, 13, 1, 6).setValues([[
         s.meta_orders || 0, round2(s.meta_revenue || 0),
         s.google_orders || 0, round2(s.google_revenue || 0),
@@ -1959,6 +1986,10 @@ function backfillChannelsUnlocked_() {
       sheet.getRange(row, 21, 1, 10).setValues([sourceValues_(s)]);
       wrote++;
     });
+    if (kept.length) {
+      Logger.log('Left as they were (Shopify returned fewer orders than daily_pnl records): ' + kept.length +
+        ' days between ' + kept[0] + ' and ' + kept[kept.length - 1] + '.');
+    }
 
     chunks++;
     cursor = chunkStart;
