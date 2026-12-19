@@ -1519,7 +1519,8 @@ Insights filter bar with `compare={false}`.
   fill the gap: its profiles carry `$source`, which is the signup form ("Wallspoke signup
   popup", "Map editor - save design"), not the traffic source, and no first-touch UTMs.
 - **First Touch fills that gap from the day its script is published**
-  (`themes/shared/snippets/backstage-first-touch.liquid`, pasted by hand into each theme;
+  (`themes/shared/snippets/backstage-first-touch.liquid`, live on all three stores since
+  2026-12-16, see `themes/shared/README.md`;
   `orderFirstTouches` in `lib/klaviyo.js`; `attachFirstTouches` in `lib/orderStore.js`). The
   storefront script stores a browser's first landing (UTMs, click id names, referrer, page)
   and, once Klaviyo knows the visitor, records it as a "First Touch" event on the profile.
@@ -1534,6 +1535,9 @@ Insights filter bar with `compare={false}`.
     link, never reports** (`skip`): its first visit here is not the person's first visit.
     The email-link case is decided from the URL (`_kx`), since Klaviyo takes a moment to
     identify from it and asking too early would get "anonymous".
+  - **It polls Klaviyo instead of waiting for a form event.** Wallspoke's popup is its
+    own code and fires no `klaviyoForms` event, so the first version would never have sent
+    there. It asks `isIdentified()` every few seconds while a page is open.
   - **No customer data is read**: sparse fieldsets ask for the order id and the
     `first_touch_*` properties only, and the profile id lives in memory for the join.
   - **It needs `events:read`** on each `<BRAND>_KLAVIYO_API_KEY`, which the original keys

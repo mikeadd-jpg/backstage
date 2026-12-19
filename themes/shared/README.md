@@ -15,7 +15,21 @@ brought the customer in. Shopify alone cannot: it links an order only to the vis
 Nothing personal is stored or sent: no email, no name, no ids of the click, only their
 names (`gclid`, `fbclid`...). The comment at the top of the file explains each step.
 
-**Install, once per store (Elder Emo, PopPunks, Wallspoke):**
+**Where it is installed.** Live on all three stores since 2026-12-16 (Wallspoke, Elder Emo,
+PopPunks), put there through the theme API at the owner's request rather than pasted:
+`snippets/backstage-first-touch.liquid` plus the render line before `</body>` in
+`layout/theme.liquid`. Each store's layout as it was before is kept in the live theme as
+`layout/theme.backup-2026-12-16.liquid`. A theme copy made before that date does not have
+the script, so publishing one drops it; copies made from the live theme since then carry
+it. The steps below are for a new store, or for putting it back.
+
+**It does not wait for a Klaviyo form.** Wallspoke's signup popup is its own code
+(`ws-signup-popup.js` calls Klaviyo's client API and then `klaviyo.identify`), so no
+`klaviyoForms` event ever fires there. The script therefore asks Klaviyo again every few
+seconds while a page is open (3s for two minutes, then 15s up to ten), which also covers a
+saved map followed by an email click in the same browser.
+
+**Install, once per store:**
 
 1. Shopify admin, Online Store, Themes. Duplicate the live theme and open **Edit code** on
    the copy.
