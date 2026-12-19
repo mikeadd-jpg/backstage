@@ -16,9 +16,9 @@ cookie that stored it in plaintext.
 
 **Roles decide which screens someone sees and which API routes answer them.** They are
 defined once in `lib/roles.js` (each role lists its *areas*: inbox, risk, approvals,
-products, mockups, ads, inspiration, profit, attribution, email, traffic, orders, settings, users, connect), and both the navigation
+products, mockups, ads, inspiration, profit, attribution, email, traffic, orders, gifts, settings, users, connect), and both the navigation
 (`app/Shell.jsx`) and the server (`lib/access.js`) read that one file, so the two cannot
-drift. Owner (everything, the only role with profit, attribution, email, traffic and orders), Admin (everything but those),
+drift. Owner (everything, the only role with profit, attribution, email, traffic, orders and gift cards), Admin (everything but those),
 Support (inbox, at risk, approvals), Creative (products, mockups, ads, inspiration, no customer data), and
 Member, which is exactly what everyone had before roles and exists so nobody lost access
 the day they shipped.
@@ -96,7 +96,7 @@ a headline, what is going well, what needs work, and 3 to 5 concrete actions.
 ## Navigation (`app/Shell.jsx`)
 
 Home sits first, unlabelled, and is the default landing screen. Sidebar grouped by job (Operations: Inbox, At risk, Approvals, Products; Marketing: Inspiration, Brief,
-Mockups, Ads, Drafts; Insights: Profit, Attribution, Email, Traffic, Orders) at 1100px and up, an icon rail from 681 to 1099px, and on
+Mockups, Ads, Drafts; Insights: Profit, Attribution, Email, Traffic, Orders, Gift cards) at 1100px and up, an icon rail from 681 to 1099px, and on
 phones a title bar plus at most five bottom tabs: Marketing and Insights each fold into one
 tab with a chooser (and Operations too, when the tabs would otherwise pass five, carrying the
 summed badge) when the person has more than one screen in the group and other tabs
@@ -120,7 +120,7 @@ their own auth:
 | `/api/ingest` | every 20 min | GET: `x-vercel-cron` header or `Authorization: Bearer $CRON_SECRET`. POST: `x-ingest-key: $INGEST_SECRET` |
 | `/api/scan` | every 4 hours | same |
 | `/api/email-snapshot` | daily 04:30 UTC | same |
-| `/api/orders-sync` | daily 04:35 UTC | same |
+| `/api/orders-sync` | daily 04:35 UTC (also copies gift orders, see Gift cards tab) | same |
 | `/api/printers-refresh` | Mondays 05:00 UTC | same |
 | `/api/inspiration-refresh` | daily 11:00 UTC | same |
 
@@ -1566,6 +1566,74 @@ Insights filter bar with `compare={false}`.
 - The first backfill that does not fit in the request (12s) carries on in `after()` and the
   tab polls; `/api/orders` asks for 300s for that.
 
+## Gift cards tab (`lib/giftCards.js`, `/api/gift-cards`, `app/GiftCards.jsx`)
+
+Every gift sold in every store as one list that opens: buyer, recipient, send date, whether
+it was sent, the card, what is left on it, what has been spent from it and what the
+remainder will cost to make. Six tiles (outstanding balance, estimated cost, waiting to
+send, sent, spent, needs attention) filter the list. Owners only, through the `gifts` area
+(404 to everyone else, since it shows production cost). Read-only everywhere: nothing here
+issues, sends, changes or disables a card, and it is not exposed over MCP.
+
+- **Two kinds of gift.** A Shopify gift card product (Elder Emo, Wallspoke), which Shopify
+  issues and emails the moment the order is paid. And Wallspoke's **Design Gift** (product
+  `design-gift`, line property `_map_gift` = 1), which is not a Shopify gift card at all
+  until it is sent: the buyer pays a print's price, and on the date they chose the map
+  editor (a separate app at editor.wallspoke.com, `gifts.js` in the wallspoke repo) creates
+  a gift card for the line's price before discounts and fires a `Design Gift Ready`
+  Klaviyo event, whose flow is the recipient's email. The line carries `_recipient_name`,
+  `_recipient_email`, `_send_on`, `_gift_size`, `_gift_finish`, `_map_id`.
+- **No one place knows everything, so four are joined.** The purchase is the order's line
+  items; the balance is Shopify's gift cards; "sent" is Klaviyo; what was spent is orders
+  paid with the `gift_card` gateway. A Design Gift's card is found by the note the editor
+  writes on it (`Design Gift from order #1441 for <email> (map <id>)`, `DESIGN_NOTE`), a
+  product card by its `order`. Change that note in the editor and the match breaks.
+- **"Sent" means Klaviyo was told to email the recipient.** The event is matched to a gift
+  by recipient address and amount, one event per gift. The card existing and the
+  `design-gift-sent` order tag are supporting proof. A card with no event (while Klaviyo
+  is readable) is "needs attention": the card was made and the email was not triggered. A
+  gift three hours past its date (`GRACE_MS`, the editor's own retry window) with no proof
+  at all is "needs attention"; if neither Klaviyo nor gift cards can be read it is "not
+  confirmed" instead, because not being able to look is not the same as not sent.
+- **The order tags cannot be relied on.** The editor adds `design-gift-scheduled`, `-sent`,
+  `-failed` and `-needs-attention`, but on 2026-12-18 none of the four Design Gift orders
+  carried any tag, including one Klaviyo shows as sent, so tagging is failing on the
+  editor's side (its Shopify app most likely lacks `write_orders`). They are read when
+  present and never required.
+- **Never ask Klaviyo for the whole event.** It carries `gift_code` and `open_url` (the
+  recipient's private link, which reveals the code). `giftReadyEvents` in `lib/klaviyo.js`
+  asks for the time, amount, size, finish and the profile's email only. Needs
+  `events:read` and `profiles:read` on `WALLSPOKE_KLAVIYO_API_KEY`.
+- **Balances need `read_gift_cards`** on each store's Shopify app, then a redeploy for a
+  fresh token. The apps did not have it on 2026-12-18. Without it `listGiftCards` answers
+  `{ readable: false }` and the tab says so and degrades: a sent gift counts at full
+  value, the total takes off everything orders have paid by gift card (listed at the
+  bottom, since they cannot be tied to a gift), and cards issued by hand are invisible.
+- **Outstanding = what is on each card, plus the full value of any gift not yet sent**
+  (that card does not exist yet, but the money has been taken). A cancelled or refunded
+  order whose card was already issued and still has a balance is flagged, not dropped.
+- **The cost is an estimate and says how it was made.** For a Design Gift nobody has spent
+  from: the average `costs.total` (item, shipping, tax, less the account discount) of
+  recent Printful orders of one item to a US address for that size and framed-or-poster
+  (`printCostTable` in `lib/printful.js`, last 500 orders, cached a day). A framed 16x20
+  averaged $56.45 against a $119 card on 2026-12-18; a poster 18x24, $18.16 against $59.
+  For anything else (a plain card, a part-spent balance, a non-Printful store): the
+  balance times production cost per dollar of revenue over the last 60 days from the
+  profit sheet. With neither, it is "not estimated" and left out of the total, never
+  guessed. The recipient can choose another size, so it is a guide.
+- **Gift orders are stored** (`gift_purchases`, `gift_redemptions`), for the same reason as
+  `order_journeys`: the apps get 60 days of orders, and a gift bought in November is still
+  owed in March. The first sync copies everything Shopify returns (about 40s for Elder
+  Emo); after that only orders changed since the last one (`gift_sync_<brand>` in
+  `app_settings`). The tab syncs when its copy is over 5 minutes old, and the daily
+  `/api/orders-sync` cron runs it first so a day nobody looks is still copied. Balances are
+  never stored; they are read from Shopify each time (cached 3 minutes).
+- **The scan is REST, on purpose.** `gift_card:true` is not an order search filter (Shopify
+  ignores it and returns every order), so finding gift lines means reading every order's
+  line items, and REST returns 250 orders with their line item properties per call.
+- The preview picture is a line item property, which a buyer could set to anything, so it
+  is only shown from the editor, its R2 bucket or Shopify's CDN (`PREVIEW_HOST`).
+
 ## Remote MCP server (`lib/mcp.js`, `app/api/mcp/route.js`)
 
 `POST /api/mcp` exposes Backstage to Claude as an MCP server. Tools are thin wrappers over
@@ -1700,7 +1768,7 @@ the three: it has no batching and no time budget at all, so hitting a ceiling lo
 entire run rather than degrading.
 
 `/api/builder` and `/api/printers-refresh` ask for 300 too, for the printer catalog rebuild,
-and `/api/orders` and `/api/orders-sync` for the order backfill.
+and `/api/orders` and `/api/orders-sync` for the order backfill, and `/api/gift-cards` for its first copy of gift orders.
 Still on 60: `/api/mcp`. `/api/ads` and `/api/ads/video-upload` ask for 120. `/api/renders`
 asks for 800, so building the render snapshot inside `after()` can never be cut short.
 The builder's prepare-then-one-build-per-product split predates the 300s limit, but it has

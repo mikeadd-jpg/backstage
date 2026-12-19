@@ -6,6 +6,7 @@ import Email from './Email';
 import Home from './Home';
 import Traffic from './Traffic';
 import Orders from './Orders';
+import GiftCards from './GiftCards';
 import AtRisk from './AtRisk';
 import Inbox from './Inbox';
 import { BRANDS } from './ui';
@@ -170,6 +171,7 @@ export default function Page() {
       {tab === 'email' && <Email />}
       {tab === 'traffic' && <Traffic />}
       {tab === 'orders' && <Orders />}
+      {tab === 'gifts' && <GiftCards />}
       {tab === 'settings' && <Settings />}
       {tab === 'users' && <Users />}
     </Shell>

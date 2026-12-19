@@ -1425,3 +1425,57 @@ span.as-trans { text-align: center; }
 .brief-tpl .input { flex: 1; min-width: 0; }
 .brief-from { display: flex; gap: 14px; align-items: flex-start; }
 .brief-from img { width: 96px; height: 120px; object-fit: cover; border-radius: 8px; flex: 0 0 auto; }
+
+/* Gift cards: tiles that filter, one list that opens (app/GiftCards.jsx). Borrows the
+   Orders tab's list, cards and detail styles. */
+.gc-tiles { margin-top: 4px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (min-width: 1280px) { .gc-tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+@media (max-width: 680px) { .gc-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* pf-tile-btn switches clicks off on wide screens for Profit's tile; these always filter. */
+.gc-tile { font: inherit; pointer-events: auto; }
+.gc-tile .pf-label, .gc-tile .pf-sub { font-family: 'Inter', sans-serif; }
+.gc-tile.open { box-shadow: inset 0 0 0 1px var(--action); border-color: var(--action); }
+.gc-tile.gc-alert { border-color: var(--red); }
+.gc-tile.gc-alert .pf-value { color: var(--red); }
+.gc-filters { margin: 0; }
+.gc-n { font-family: 'Space Mono', monospace; font-size: 10.5px; opacity: 0.7; margin-left: 2px; }
+.gc-table td { font-family: 'Inter', sans-serif; text-align: left; max-width: 190px; overflow: hidden; text-overflow: ellipsis; vertical-align: top; padding-top: 8px; padding-bottom: 8px; }
+.gc-table td:first-child { max-width: 230px; }
+/* Buyer and recipient: the address is cut short here and shown whole when the row opens. */
+.gc-table td:nth-child(2), .gc-table td:nth-child(3) { max-width: 145px; }
+.gc-table th { white-space: nowrap; }
+.gc-table th, .gc-table td { padding-left: 8px; padding-right: 8px; }
+.gc-table th:first-child, .gc-table td:first-child { padding-left: 12px; }
+.gc-table th { text-align: left; }
+.gc-table td.num, .gc-table th.num { text-align: right; font-family: 'Space Mono', monospace; }
+.gc-table th.num { font-family: inherit; }
+.gc-table td:first-child a, .gc-table td:first-child b { font-weight: 600; color: var(--text); }
+.gc-table .pf-chev { margin: 0 6px 0 0; }
+.gc-table tr.od-cancelled td { opacity: 0.55; }
+.gc-table .od-detail-tr td { max-width: none; white-space: normal; padding: 0; background: var(--surface-2); overflow: visible; }
+.gc-two { display: block; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.gc-kind { margin-left: 21px; }
+.gc-pill { display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: 0.3px; text-transform: uppercase; white-space: nowrap;
+  border-radius: 999px; padding: 2px 9px; }
+.gc-pill.sched { color: var(--blue); background: var(--blue-bg); }
+.gc-pill.sent { color: var(--green); background: var(--green-bg); }
+.gc-pill.alert { color: var(--red); background: var(--red-bg); }
+.gc-pill.warn { color: var(--amber); background: var(--amber-bg); }
+.gc-pill.off { color: var(--muted); background: var(--surface-2); }
+.gc-detail .approve-error, .gc-detail .pf-note { margin: 0 0 12px; }
+.gc-detail-grid { display: flex; gap: 16px; align-items: flex-start; }
+.gc-detail-grid .od-facts { flex: 1; min-width: 0; }
+.gc-preview { width: 132px; max-height: 190px; object-fit: contain; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); flex: none; }
+.gc-message { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; margin: 0 0 12px;
+  font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.gc-message .pf-label { margin-bottom: 3px; }
+.gc-sub-head { margin: 12px 0 6px; }
+.gc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.gc-list li { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 10px; font-size: 12.5px; }
+.gc-list b { font-family: 'Space Mono', monospace; font-size: 11.5px; font-weight: 700; }
+.gc-list a { color: var(--text); font-weight: 600; }
+.gc-loose { margin-top: 8px; }
+@media (max-width: 680px) {
+  .gc-detail-grid { flex-direction: column; }
+  .gc-list li { grid-template-columns: 1fr; gap: 0; }
+}
