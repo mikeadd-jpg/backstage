@@ -1324,17 +1324,37 @@ has to be pasted into its sheet (or into Google Ads) as well.
   organic search, email/SMS, referral and direct; Q..T are what Meta (7-day click + 1-day
   view, same Insights call as spend) and Google (`google_input` C, D) report themselves.
   Rules worth keeping: **Meta and Google mean ads only** (Meta: a Meta utm_source with a
-  paid or empty medium; Google: gclid/gbraid/wbraid or a paid medium), untagged
-  Facebook/Instagram and a bare fbclid are organic social, Google `product_sync` is free
-  Shopping listings and counts as organic search, and a referrer that is the store's own
-  site is Direct. Own-site detection asks Shopify for the primary domain (`shop.json`),
+  paid or empty medium; Google: gclid/gbraid/wbraid, `gad_source`/`gad_campaignid`, or a
+  paid medium), untagged Facebook/Instagram and a bare fbclid are organic social, Google
+  `product_sync` with none of those Google Ads parameters is free Shopping listings and
+  counts as organic search, a link with Klaviyo's `_kx` and no `utm_source`/`utm_medium`
+  is email, and a referrer that is the store's own site is Direct. Own-site detection asks
+  Shopify for the primary domain (`shop.json`),
   because `SHOPIFY_STORE` is the myshopify handle (e.g. `9e2273-43`), not the brand;
   `OWN_DOMAINS` adds extras. The classifier is duplicated in both brand scripts and was
-  checked identical.
+  checked identical. There is no `ws-pnl/Code.gs`: WS Profit runs `pp-pnl/Code.gs`, so a
+  rule change is two files in the repo and three sheets to paste into.
+- **The `_kx` and `gad_` rules were added on 2026-12-15**, after the Orders tab showed what
+  the sheet was missing. Klaviyo puts `_kx` on every link even with UTM tracking off, and
+  those orders sat in Direct (76 Elder Emo and 18 Wallspoke orders in 30 days). Shopify
+  cuts `landing_site` at 255 characters and a product listing link carries `gad_source` and
+  `gad_campaignid` before the click id, so a Shopping ad whose `gbraid` was cut off read as
+  organic search. `_kx` is checked after the Google click ids and before fbclid and the
+  referrer, the order `classifyVisit` uses. Rows written before the scripts were pasted
+  keep the old split until re-pulled: `runDaily` restates the trailing 30 days, and
+  `backfillChannels()` the rest of what Shopify still returns.
 - **`backfillChannels()` fills M..AD only.** Never use `backfillAllHistory` to get channel
   history: it rewrites whole rows, profit included, and older EE rows carry hand-entered
   values. It stops rather than writing zeros when Shopify returns nothing for a stretch
-  the sheet says had orders (the app lacks `read_all_orders` past 60 days).
+  the sheet says had orders (the app lacks `read_all_orders` past 60 days). That stop
+  leaves its checkpoint in place, so a later run resumes at the same wall and writes
+  nothing: to restate days after a rule change, run `resetChannelBackfill()` first. The
+  error at about 60 days back is then the expected end, with everything newer rewritten.
+  **Each day is held to the same test** (fewer orders in Shopify than `shopify_orders`
+  records: skipped and logged), added 2026-12-15. The 60 days end mid-day, so the day at
+  the edge comes back in part, its 30 day chunk is not empty, and the stretch check alone
+  would have let the 29 days behind it be written as zeros. Found by reading the code
+  before a re-run, not seen happen; rows from the first backfill were never checked for it.
 
 - **Auth is a service account** (`GOOGLE_SERVICE_ACCOUNT_JSON`, the whole key file as one
   value) that the sheet is shared with as Viewer. Not the Gmail OAuth client: that belongs
@@ -1501,9 +1521,9 @@ Insights filter bar with `compare={false}`.
 - **Other rules worth knowing:** `utm_source=chatgpt.com` (medium `feed` is ChatGPT's
   shopping results, none is a link in an answer) is ChatGPT, `chatgpt_ads` its ads; a link
   with Klaviyo's `_kx` id and no UTMs is Klaviyo (83 Elder Emo orders in 30 days, which the
-  sheet counts as Direct); `srsltid` alone is an organic Google result Merchant Center
-  tagged; visits "from" shopify.com, PayPal or Amazon Pay are checkout hops, not sources;
-  the Gmail app as referrer is email.
+  sheet counted as Direct until its rule changed on 2026-12-15); `srsltid` alone is an
+  organic Google result Merchant Center tagged; visits "from" shopify.com, PayPal or
+  Amazon Pay are checkout hops, not sources; the Gmail app as referrer is email.
 - **Three ways to credit an order** (`creditVisits`): Last click (default) is the most
   recent visit that came from somewhere, Direct only when every visit was direct, since
   Shopify's own last visit is very often a direct return to the cart; First click; Final
@@ -1553,8 +1573,11 @@ Insights filter bar with `compare={false}`.
 - **The Attribution bucket is still shown on an opened order** (`sheetSource`, ported from
   `orderSource_` in `sheets/pp-pnl`, now fed the same `landing_site` / `referring_site` the
   sheet reads, so it finally matches). Change one, change the other. The sheet's rule and
-  this tab's differ on purpose: the sheet has seven buckets and puts ChatGPT in Referral
-  and untagged Klaviyo links in Direct.
+  this tab's differ on purpose: the sheet has seven buckets, so ChatGPT stays in Referral
+  (its own bucket would need new sheet columns) and Shopping ads and free listings are
+  only Google Ads and organic search. Untagged Klaviyo links are email in both since
+  2026-12-15. The sheet also reads one link per order, where this tab credits a visit, so
+  the two can still disagree on an order with several visits.
 - **Shopify has no session length.** A visit has a start time and a source, nothing else,
   so "time on site" is shown as the time from the start of the final visit to the order,
   beside first visit to order and the visit count. Marketing events (`marketingEvent`)
