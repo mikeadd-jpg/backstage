@@ -15,7 +15,9 @@
        subscriber), or the first page was itself an email link, the stored touch is marked
        as not theirs to report: their real first visit happened before this browser was seen.
     3. If the browser was anonymous and later becomes known (a signup form, a saved map,
-       an email click in this same browser), sends the stored touch once.
+       an email click in this same browser), sends the stored touch once. It notices by
+       asking Klaviyo again every few seconds while the page is open, because not every
+       signup is a Klaviyo form: Wallspoke's popup is its own code and fires no form event.
 
   An event, not profile properties, on purpose: events are only ever added, so a later
   device can never overwrite the first one. Backstage takes the earliest.
@@ -102,10 +104,28 @@
     });
   }
 
+  // While the stored touch is still waiting on Klaviyo, look again: every 3 seconds for
+  // the first two minutes, then every 15 seconds up to ten minutes. The check is a cookie
+  // read inside Klaviyo's script, not a request.
+  var watching = false;
+  function watch() {
+    if (watching) return;
+    watching = true;
+    var began = Date.now();
+    (function again() {
+      var t = load();
+      var age = Date.now() - began;
+      if (!t || t.state === 'sent' || t.state === 'skip' || age > 600000) { watching = false; return; }
+      settle();
+      setTimeout(again, age < 120000 ? 3000 : 15000);
+    })();
+  }
+
   function start() {
     if (!allowed()) return;
     if (!load()) record();
     settle();
+    watch();
   }
 
   start();
