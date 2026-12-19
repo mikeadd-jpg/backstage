@@ -22,6 +22,7 @@ const PATHS = {
   email: ['M4 6h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z', 'm3.5 7 8.5 6 8.5-6'],
   traffic: ['M3 12h4l3-8 4 16 3-8h4'],
   orders: ['M6 3h12v18l-3-2-3 2-3-2-3 2z', 'M9 8h6', 'M9 12h6'],
+  gifts: ['M4 11h16v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z', 'M3 7h18v4H3z', 'M12 7v14', 'M12 7c-1.5-4-6-3.5-5-1 .6 1.4 3 1 5 1z', 'M12 7c1.5-4 6-3.5 5-1-.6 1.4-3 1-5 1z'],
   ads: ['M3 10v4a1 1 0 0 0 1 1h3l6 4V5L7 9H4a1 1 0 0 0-1 1z', 'M17 9a4 4 0 0 1 0 6', 'M20 6a8 8 0 0 1 0 12'],
   drafts: ['M6 3h9l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z', 'M14 3v5h5', 'M9 13h6', 'M9 17h4'],
   brief: ['M8 4h8a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z', 'M10 3h4v3h-4z', 'M10 11h4', 'M10 15h4'],
@@ -60,6 +61,7 @@ export const DESTINATIONS = {
   email:     { area: 'email',     label: 'Email',     icon: 'email',     group: 'Insights', blurb: 'List growth, flows and campaigns' },
   traffic:   { area: 'traffic',   label: 'Traffic',   icon: 'traffic',   group: 'Insights', blurb: 'Sessions and how well they convert' },
   orders:    { area: 'orders',    label: 'Orders',    icon: 'orders',    group: 'Insights', blurb: 'Recent orders, their UTMs and source' },
+  gifts:     { area: 'gifts',     label: 'Gift cards', icon: 'gifts',    group: 'Insights', blurb: 'Gifts sold, sent and still owed' },
   // Account-menu destinations: reachable, but not worth a permanent slot.
   settings:  { area: 'settings',  label: 'Settings',  icon: 'settings',  group: 'Account' },
   users:     { area: 'users',     label: 'Users',     icon: 'users',     group: 'Account' },
@@ -147,7 +149,7 @@ export default function Shell({ me, current, go, badges = {}, children }) {
   // with several screens folds into one tab that opens a chooser, but only when there are
   // other tabs beside it: a Creative's only tab would otherwise be Marketing, and a lone tab
   // hides the bar.
-  const insightKeys = ['profit', 'attribution', 'email', 'traffic', 'orders'].filter((k) => allowed.includes(k));
+  const insightKeys = ['profit', 'attribution', 'email', 'traffic', 'orders', 'gifts'].filter((k) => allowed.includes(k));
   const homeTab = allowed.includes('home') ? [{ key: 'home', ...DESTINATIONS.home }] : [];
   const workKeys = ['inbox', 'risk', 'approvals', 'products'].filter((k) => allowed.includes(k));
   const groupTabs = (keys, fold) => (keys.length > 1 && fold ? [fold] : keys.map((k) => ({ key: k, ...DESTINATIONS[k] })));

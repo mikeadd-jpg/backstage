@@ -406,3 +406,42 @@ CREATE TABLE IF NOT EXISTS order_sync (
   lease_until   TIMESTAMPTZ,
   error         TEXT
 );
+
+-- ===== Gift cards tab =====
+-- Every gift sold, one row per order line: a Shopify gift card product, or one of
+-- Wallspoke's Design Gifts (a print's value, sent to the recipient on a chosen date).
+-- Copied from Shopify (lib/giftCards.js) because these apps only get the last 60 days of
+-- orders, and a gift bought in November is still owed in March. `value` is what one card
+-- is worth (the line's price before discounts); `data` holds the buyer, the recipient,
+-- the send date, the size and finish, and the editor's design-gift-* order tags. The
+-- balance is never stored: it is read from Shopify's gift cards each time.
+CREATE TABLE IF NOT EXISTS gift_purchases (
+  brand       TEXT NOT NULL,            -- brand key: elderemo | poppunks | wallspoke
+  order_id    BIGINT NOT NULL,
+  line_id     BIGINT NOT NULL,
+  order_name  TEXT NOT NULL,            -- "#1441"
+  created_at  TIMESTAMPTZ NOT NULL,
+  kind        TEXT NOT NULL,            -- design | card
+  quantity    INTEGER NOT NULL DEFAULT 1,
+  value       NUMERIC NOT NULL DEFAULT 0,
+  currency    TEXT,
+  cancelled   BOOLEAN NOT NULL DEFAULT false,   -- order cancelled, refunded, or the line removed
+  data        JSONB NOT NULL DEFAULT '{}'::jsonb,
+  synced_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (brand, order_id, line_id)
+);
+
+-- What each order paid with a gift card, per card: the only record of which order used a
+-- balance, and the only view of redemptions while the apps cannot read gift cards.
+CREATE TABLE IF NOT EXISTS gift_redemptions (
+  brand       TEXT NOT NULL,
+  order_id    BIGINT NOT NULL,
+  card_id     BIGINT NOT NULL,          -- Shopify's gift card id
+  order_name  TEXT NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL,
+  amount      NUMERIC NOT NULL DEFAULT 0,
+  last4       TEXT,
+  cancelled   BOOLEAN NOT NULL DEFAULT false,
+  synced_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (brand, order_id, card_id)
+);
