@@ -92,7 +92,8 @@ const SHOPIFY_FEE_FIXED = 0.30;
 // Printful order statuses that do NOT count as a cost: a draft was never submitted
 // (it is waiting in Backstage's Approvals tab), and failed / canceled orders are not
 // charged. Everything else (pending, inprocess, onhold, partial, fulfilled, archived)
-// has been submitted and counts on the day the order was created.
+// has been submitted and counts on the day the SHOPIFY order was placed (see
+// fetchPrintfulByDay), not the day the Printful order was confirmed.
 const PRINTFUL_UNCHARGED_STATUSES = ['draft', 'failed', 'canceled', 'cancelled'];
 
 // Backfill config
@@ -1069,9 +1070,10 @@ function testShopifyAuth() {
 
 function processWindow(start, end, tz) {
   const v = vendors_();
-  const shopify = fetchShopifyByDay(start, end, tz);
+  const orderDays = {};  // Shopify order id / name -> day placed, for Printful dating
+  const shopify = fetchShopifyByDay(start, end, tz, orderDays);
   const printify = v.printify ? fetchPrintifyByDay(start, end, tz) : {};
-  const printful = v.printful ? fetchPrintfulByDay(start, end, tz) : {};
+  const printful = v.printful ? fetchPrintfulByDay(start, end, tz, orderDays) : {};
   const meta = fetchMetaDaily_(start, end, tz);
 
   const days = {};
@@ -1130,7 +1132,12 @@ function getShopifyAccessToken() {
 
 // ---------- Shopify orders ----------
 
-function fetchShopifyByDay(start, end, tz) {
+/**
+ * `orderDays`, when given, is filled with the day each order was placed, keyed by
+ * Shopify order id and by name (with and without the #), so Printful costs can be
+ * dated by the purchase. Cancelled orders are indexed too: their date is still known.
+ */
+function fetchShopifyByDay(start, end, tz, orderDays) {
   const store = mustProp('SHOPIFY_STORE');
   const token = getShopifyAccessToken();
   const base = `https://${store}.myshopify.com/admin/api/${SHOPIFY_API_VERSION}/orders.json`;
@@ -1160,8 +1167,9 @@ function fetchShopifyByDay(start, end, tz) {
     const data = JSON.parse(res.getContentText());
 
     for (const order of data.orders || []) {
-      if (order.cancelled_at) continue;
       const day = Utilities.formatDate(new Date(order.created_at), tz, 'yyyy-MM-dd');
+      if (orderDays) indexOrderDay_(orderDays, order, day);
+      if (order.cancelled_at) continue;
 
       const gross = parseFloat(order.total_price || '0');
       const refunds = (order.refunds || []).reduce((sum, r) => {
@@ -1192,6 +1200,46 @@ function fetchShopifyByDay(start, end, tz) {
   }
 
   return byDay;
+}
+
+function indexOrderDay_(orderDays, order, day) {
+  if (order.id) orderDays[String(order.id)] = day;
+  if (order.name) {
+    orderDays[String(order.name)] = day;
+    orderDays[String(order.name).replace(/^#/, '')] = day;
+  }
+}
+
+/**
+ * Day a Shopify order was placed, by id or name, for a Printful order whose Shopify
+ * order is not in the window already fetched (it was placed before the window).
+ * Results, misses included, are kept in `orderDays`. Returns null when Shopify has
+ * no such order or does not answer.
+ */
+function shopifyOrderDay_(ref, tz, orderDays) {
+  if (Object.prototype.hasOwnProperty.call(orderDays, ref)) return orderDays[ref];
+  orderDays[ref] = null;
+  try {
+    const store = mustProp('SHOPIFY_STORE');
+    const base = `https://${store}.myshopify.com/admin/api/${SHOPIFY_API_VERSION}`;
+    const url = /^\d+$/.test(ref)
+      ? `${base}/orders/${ref}.json?fields=id,name,created_at`
+      : `${base}/orders.json?status=any&fields=id,name,created_at&name=${encodeURIComponent(ref.replace(/^#?/, '#'))}`;
+    const res = UrlFetchApp.fetch(url, {
+      headers: { 'X-Shopify-Access-Token': getShopifyAccessToken() },
+      muteHttpExceptions: true,
+    });
+    if (res.getResponseCode() !== 200) return null;
+    const data = JSON.parse(res.getContentText());
+    const order = data.order || (data.orders || [])[0];
+    if (!order || !order.created_at) return null;
+    const day = Utilities.formatDate(new Date(order.created_at), tz, 'yyyy-MM-dd');
+    indexOrderDay_(orderDays, order, day);
+    orderDays[ref] = day;
+    return day;
+  } catch (e) {
+    return null;
+  }
 }
 
 function parseNextLink(linkHeader) {
@@ -1348,10 +1396,18 @@ function fetchPrintifyByDay(start, end, tz) {
 // ---------- Printful ----------
 
 /**
- * Daily Printful cost, bucketed by the day the order was created (sheet timezone),
- * the same rule Printify uses. Only submitted orders count: drafts, failed and
- * canceled orders are skipped (PRINTFUL_UNCHARGED_STATUSES), so a map waiting in
- * Backstage's Approvals tab adds no cost until it is approved.
+ * Daily Printful cost, bucketed by the day the SHOPIFY order was placed (sheet
+ * timezone), so it lands on the same day as the revenue. Wallspoke maps wait as
+ * drafts until approved in Backstage, often the next day, and dating by Printful's
+ * own `created` put the cost on the approval day instead. The Shopify order is found
+ * through `external_id` (Shopify order id, or name): first in `orderDays`, which
+ * fetchShopifyByDay filled for this window, then by a direct Shopify lookup. Only an
+ * order Shopify does not know (a manual Printful order) falls back to Printful's date.
+ *
+ * Only submitted orders count: drafts, failed and canceled orders are skipped
+ * (PRINTFUL_UNCHARGED_STATUSES), so a map waiting in the Approvals tab adds no cost
+ * until it is approved. Once approved, the next run re-pulls the trailing window
+ * (LOOKBACK_DAYS) and puts the cost on the purchase day.
  *
  * costs.total is what Printful charges: production + shipping + tax/VAT + fees,
  * already in dollars (a string), unlike Printify's cents.
@@ -1359,7 +1415,8 @@ function fetchPrintifyByDay(start, end, tz) {
  * Printful lists newest first, so paging stops at the first page that is entirely
  * older than the window.
  */
-function fetchPrintfulByDay(start, end, tz) {
+function fetchPrintfulByDay(start, end, tz, orderDays) {
+  orderDays = orderDays || {};
   const token = mustProp('PRINTFUL_TOKEN');
   const storeId = PropertiesService.getScriptProperties().getProperty('PRINTFUL_STORE_ID');
   const headers = { Authorization: 'Bearer ' + token };
@@ -1384,13 +1441,19 @@ function fetchPrintfulByDay(start, end, tz) {
     let allOlder = true;
     for (const o of orders) {
       if (!o.created) continue;
-      const day = Utilities.formatDate(new Date(o.created * 1000), tz, 'yyyy-MM-dd');
-      if (day >= startStr) allOlder = false;
-      if (day < startStr) continue;
-      if (day > endStr) continue;  // same window rule as fetchPrintifyByDay, so the two agree
+      const pfDay = Utilities.formatDate(new Date(o.created * 1000), tz, 'yyyy-MM-dd');
+      // A Printful order is never older than its Shopify order, so one made before
+      // the window cannot belong to a purchase inside it. One made AFTER the window
+      // can (a backfill chunk's last day, approved the next morning), so no end cut here.
+      if (pfDay >= startStr) allOlder = false;
+      if (pfDay < startStr) continue;
 
       const status = String(o.status || '').toLowerCase();
       if (PRINTFUL_UNCHARGED_STATUSES.indexOf(status) !== -1) { skipped++; continue; }
+
+      const ref = o.external_id ? String(o.external_id) : '';
+      const day = (ref && (orderDays[ref] || shopifyOrderDay_(ref, tz, orderDays))) || pfDay;
+      if (day < startStr || day > endStr) continue;  // same window rule as fetchPrintifyByDay
 
       const cost = parseFloat((o.costs && o.costs.total) || '0') || 0;
       byDay[day] = (byDay[day] || 0) + cost;

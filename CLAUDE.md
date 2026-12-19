@@ -616,10 +616,34 @@ off a shoulder in every shot; the saved row and the default were both changed on
 direction for every shot in a store: Elder Emo "no tattoos", Wallspoke "frame the map
 tight". `generateMockup` reads them server side and `suggestScene` is told to respect them,
 so a rotated scene cannot argue with them. `DEFAULT_NOTES` is the fallback until saved; a
-saved empty string means "none". The Wallspoke variations were tightened to match: a wide
-room shot left the map a small rectangle on the wall. Elder Emo is framed close the same way, in code
+saved empty string means "none".
+
+**Wallspoke's standard is one chosen shot** (the Auburn stadium print, owner's pick
+2026-11-09): straight on, never angled, the print about four fifths of the width and sitting
+slightly low with wall above it, a thin black frame under glass with a faint reflection, one
+piece of furniture and two or three objects, no people, no readable text on props. The
+camera is fixed in the store notes and `CLOSE_FRAMING`; the room is not: each of the
+`DEFAULT_VARIATIONS` names a different wall colour, furniture and light, so a batch is the
+print in several homes. The default scene leaves wall and furniture open so the variation can
+fill them. A saved `mockup_notes_wallspoke` or `mockup_scene_wallspoke` would override this
+(none existed on 2026-11-09). Elder Emo is framed close the same way, in code
 rather than notes: its own `DEFAULT_VARIATIONS` (waist up at the widest) and a
 `CLOSE_FRAMING` line that tells `suggestScene` the setting is only a blurred backdrop.
+
+**Saved maps** (`lib/savedMaps.js`, owner's request 2026-11-10): a map saved off the
+Wallspoke website and emailed to `mike+maps@wallspoke.com` (`MAPS_EMAIL` overrides, `off`
+turns it off) is kept in Blob (`saved-maps/<brand>/`) and listed under "Saved maps" in the
+Mockups picker, shaped like a product with no Shopify id, so its shots go to Meta, Canva,
+Download and Drafts but never onto a listing. It is a plus address on the connected
+mike@wallspoke.com mailbox, so it needs no new user, alias or OAuth; ingest excludes it
+from its Gmail query (and skips it in the pipeline as a backstop), so it never becomes an
+inquiry. **Only the team can add maps:** the sender must be on the Users list (or
+`ADMIN_EMAIL`) with Google's `dmarc=pass` for its domain, or the mail was sent from the
+mailbox itself. Every email is recorded once in `saved_maps`, kept or turned away (the tab
+shows why for 7 days), so nothing is read twice; removing a map deletes the file and keeps
+the row. Checked after every ingest run and when the tab opens ("Check email now" too).
+The source is the bare artwork, not a framed photo, so `MAP_LINE` tells the image model to
+frame it and leave every street and label as supplied.
 
 **"Send everywhere" makes the shot the Shopify main image**, then Meta and Canva where set
 up. **Main image** is `productReorderMedia` moving the new media to position 0. A shot already
@@ -1308,7 +1332,9 @@ has to be pasted into its sheet (or into Google Ads) as well.
 - `pp-pnl/` runs in PP Profit and WS Profit (a copy of PP). Differences live in Script
   Properties: Printify or Printful by which token is set, and `META_INCLUDE_CAMPAIGNS`,
   which is required on purpose so a copied sheet can never silently count another brand's
-  Meta campaigns.
+  Meta campaigns. **Printful cost is dated by the Shopify purchase**, found through the
+  Printful order's `external_id`, not by Printful's own `created`: Wallspoke maps wait as
+  drafts until approved, often the next day, which put the cost on the approval day.
 - `ee-pnl/` is **not** the same script. EE has a `gelato_cost` column that shifts every
   letter from G onward, plus GA4 tabs and hardening for Google's 10M-cell limit. Do not
   merge it with pp-pnl on the assumption that they match; they were checked and do not.

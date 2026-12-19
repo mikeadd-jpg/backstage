@@ -308,6 +308,24 @@ CREATE TABLE IF NOT EXISTS creative_drafts (
 );
 CREATE INDEX IF NOT EXISTS creative_drafts_list_idx ON creative_drafts (brand, kind, status, updated_at DESC);
 
+-- Saved maps (lib/savedMaps.js): pictures emailed to the maps address, offered as sources
+-- in the Mockups tab. One row per picture, or one per email turned away (url NULL, note
+-- says why), so no email is read twice. lib/savedMaps.js also creates this on first use.
+CREATE TABLE IF NOT EXISTS saved_maps (
+  id          SERIAL PRIMARY KEY,
+  brand       TEXT NOT NULL,
+  title       TEXT,
+  url         TEXT,
+  width       INT,
+  height      INT,
+  gmail_id    TEXT NOT NULL,
+  part        TEXT NOT NULL DEFAULT '',
+  from_email  TEXT,
+  note        TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (gmail_id, part)
+);
+
 -- Inspiration batches (lib/recreate.js): picked competitor ads, each made into our own
 -- mockups, an ad draft and a server render. `items` holds each ad's progress; a worker
 -- holds `lease_until` while it works, and an expired lease means it can be restarted.

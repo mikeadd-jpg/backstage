@@ -6,6 +6,10 @@
 //
 // On Printify stores each product starts from its original Printify mockup in the colour
 // picked on its card (lib/printifyMockups.js), not from whatever image is on the listing.
+//
+// "Saved maps" (lib/savedMaps.js) are pictures emailed to the maps address, offered beside
+// the products. They are not Shopify products, so their shots go to Meta, Canva, Download
+// and Drafts, never onto a listing.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CROPS, LOOKS, finishImage, smallJpeg } from './mockupFinish.js';
 
@@ -45,6 +49,8 @@ export default function Mockups() {
   const [search, setSearch] = useState('');
   const [collection, setCollection] = useState('');       // '' = any
   const [tag, setTag] = useState('');                     // '' = any
+  const [view, setView] = useState('products');           // 'products' | 'maps'
+  const [savedMaps, setSavedMaps] = useState({});         // brand -> { maps, inbox, rejected, checking, msg }
 
   const [size, setSize] = useState('portrait');
   const [quality, setQuality] = useState('high');
@@ -117,6 +123,48 @@ export default function Mockups() {
       .catch(() => setError('Could not load products.'))
       .finally(() => setLoadingList(false));
   }, [brand]);
+
+  // Saved maps: the stored list at once, then again after reading the maps inbox, so a map
+  // emailed a minute ago shows without waiting for the ingest cron.
+  async function loadMaps(b, check) {
+    if (check) setSavedMaps((m) => ({ ...m, [b]: { ...(m[b] || {}), checking: true, msg: '' } }));
+    try {
+      const { ok, d } = await post({ action: 'maps', brand: b, check });
+      setSavedMaps((m) => ({ ...m, [b]: ok
+        ? { maps: d.maps || [], inbox: d.inbox, rejected: d.rejected || [], checking: false,
+            msg: d.check && d.check.error ? 'Could not read the maps inbox: ' + d.check.error
+              : d.check && d.check.added ? d.check.added + ' new map' + (d.check.added === 1 ? '' : 's') + ' saved.' : '' }
+        : { ...(m[b] || {}), checking: false, msg: d.error || 'Could not load saved maps.' } }));
+    } catch {
+      setSavedMaps((m) => ({ ...m, [b]: { ...(m[b] || {}), checking: false, msg: 'Could not load saved maps.' } }));
+    }
+  }
+  useEffect(() => {
+    if (!brand || savedMaps[brand]) return;
+    setSavedMaps((m) => ({ ...m, [brand]: { maps: [], checking: true } }));
+    loadMaps(brand, false).then(() => loadMaps(brand, true));
+  }, [brand]);
+
+  async function removeMap(m) {
+    if (!window.confirm('Remove "' + m.title + '" from saved maps? Shots already made from it stay in Drafts.')) return;
+    const { ok, d } = await post({ action: 'map-remove', brand, id: m.id }).catch(() => ({ ok: false, d: {} }));
+    if (!ok) return setError(d.error || 'Could not remove the map.');
+    setSavedMaps((s) => ({ ...s, [brand]: { ...s[brand], maps: (s[brand].maps || []).filter((x) => x.id !== m.id) } }));
+  }
+
+  const mapInfo = savedMaps[brand] || {};
+  const hasMaps = Boolean(mapInfo.inbox) || (mapInfo.maps || []).length > 0;
+  const showMaps = view === 'maps' && hasMaps;
+  // A saved map as a pick: shaped like a product so the cards, scenes and shots need no
+  // second code path. No Shopify id, so nothing can be attached to a listing from it.
+  const mapItems = useMemo(() => (mapInfo.maps || []).map((m) => ({
+    id: 'map-' + m.id, mapId: m.id, title: m.title || 'Map', image: m.url, handle: 'saved-map-' + m.id,
+    productType: 'Framed map print', source: 'map', colors: [], tags: [], collections: [],
+  })), [mapInfo.maps]);
+  const filteredMaps = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return q ? mapItems.filter((p) => p.title.toLowerCase().includes(q)) : mapItems;
+  }, [mapItems, search]);
 
   const products = cache[brand] || [];
   // Collection and tag lists come from the products already loaded, so they only ever
@@ -243,7 +291,7 @@ export default function Mockups() {
         action: 'generate', brand: job.brand, imageUrl: job.image || job.product.image, scene: job.scene,
         notes: job.notes, size, quality, variationIndex: index, side: job.product.hasBack ? job.side || 'back' : undefined,
         // For the draft the server saves: which product and colour this shot is of.
-        product: { id: job.product.id, title: job.product.title, handle: job.product.handle, color: (job.color || '') + (job.side === 'back' ? (job.color ? ', back' : 'Back') : '') || null },
+        product: { id: job.product.source === 'map' ? null : job.product.id, title: job.product.title, handle: job.product.handle, color: (job.color || '') + (job.side === 'back' ? (job.color ? ', back' : 'Back') : '') || null },
       });
       if (!ok) return { ok: false, error: d.error || 'Generation failed.' };
       shotSeq.current += 1;
@@ -323,7 +371,7 @@ export default function Mockups() {
     const { ok, d } = await post({
       action: 'save-finished', brand: shot.brand, b64: shot.b64, finish: shot.finish, fromDraft: shot.draftId,
       imageUrl: shot.product.image, scene: shot.scene, prompt: shot.prompt, variation: shot.variation,
-      product: { id: shot.product.id, title: shot.product.title, handle: shot.product.handle, color: shot.product.color || null },
+      product: { id: shot.product.source === 'map' ? null : shot.product.id, title: shot.product.title, handle: shot.product.handle, color: shot.product.color || null },
     }).catch(() => ({ ok: false, d: {} }));
     patchShot(shot.key, { finishedDraft: ok ? 'saved' : null, finishMsg: ok ? '' : (d.error || 'Could not save to Drafts.') });
   }
@@ -394,7 +442,7 @@ export default function Mockups() {
 
   // Everywhere means the Shopify *main* image, plus Meta and Canva where they are set up.
   async function sendEverywhere(shot) {
-    if (!doneDest(shot, 'main')) await sendMain(shot);
+    if (!isMapShot(shot) && !doneDest(shot, 'main')) await sendMain(shot);
     if (metaReady(shot.brand) && !doneDest(shot, 'meta')) await send(shot, 'meta');
     if (canva.connected && !doneDest(shot, 'canva')) await send(shot, 'canva');
   }
@@ -412,6 +460,7 @@ export default function Mockups() {
     ? 'CANVA_CLIENT_ID and CANVA_CLIENT_SECRET are not set'
     : 'not connected yet. Connect it in Settings';
 
+  const isMapShot = (shot) => shot.product.source === 'map';
   const destState = (shot, dest) => (shot.dest || {})[dest] || {};
   const busyDest = (shot, dest) => destState(shot, dest).state === 'sending';
   const doneDest = (shot, dest) => destState(shot, dest).state === 'done';
@@ -428,7 +477,7 @@ export default function Mockups() {
         <div className="mk-compare">
           <figure>
             <img src={shot.product.image} alt="" />
-            <figcaption>{shot.product.source === 'printify' ? 'Printify mockup' : 'Store image'}</figcaption>
+            <figcaption>{shot.product.source === 'printify' ? 'Printify mockup' : isMapShot(shot) ? 'Saved map' : 'Store image'}</figcaption>
           </figure>
           <figure>
             <img src={'data:' + (shot.mime || 'image/png') + ';base64,' + shot.b64} alt="" style={shot.finishing ? { opacity: 0.5 } : undefined} />
@@ -497,7 +546,8 @@ export default function Mockups() {
           <button
             className={'btn btn-ghost' + (doneDest(shot, 'shopify') ? ' copied' : '')}
             onClick={() => send(shot, 'shopify')}
-            disabled={busyDest(shot, 'shopify') || busyDest(shot, 'main') || doneDest(shot, 'shopify')}
+            disabled={isMapShot(shot) || busyDest(shot, 'shopify') || busyDest(shot, 'main') || doneDest(shot, 'shopify')}
+            title={isMapShot(shot) ? 'A saved map is not a Shopify product, so there is no listing to add it to.' : undefined}
           >
             {busyDest(shot, 'shopify') ? 'Sending...'
               : doneDest(shot, 'shopify') ? 'On the product'
@@ -507,8 +557,8 @@ export default function Mockups() {
           <button
             className={'btn btn-ghost' + (doneDest(shot, 'main') ? ' copied' : '')}
             onClick={() => sendMain(shot)}
-            disabled={busyDest(shot, 'main') || busyDest(shot, 'shopify') || doneDest(shot, 'main')}
-            title="Replaces the product's main image. The old one stays on the product as a secondary image."
+            disabled={isMapShot(shot) || busyDest(shot, 'main') || busyDest(shot, 'shopify') || doneDest(shot, 'main')}
+            title={isMapShot(shot) ? 'A saved map is not a Shopify product, so there is no listing to add it to.' : "Replaces the product's main image. The old one stays on the product as a secondary image."}
           >
             {busyDest(shot, 'main') ? 'Sending...'
               : doneDest(shot, 'main') ? 'Main image'
@@ -544,9 +594,9 @@ export default function Mockups() {
           <button
             className="btn btn-primary"
             onClick={() => sendEverywhere(shot)}
-            title="Shopify main image, plus Meta and Canva where they are set up"
+            title={isMapShot(shot) ? 'Meta and Canva where they are set up' : 'Shopify main image, plus Meta and Canva where they are set up'}
             disabled={anyBusy
-              || (doneDest(shot, 'main')
+              || ((isMapShot(shot) || doneDest(shot, 'main'))
                 && (!metaReady(shot.brand) || doneDest(shot, 'meta'))
                 && (!canva.connected || doneDest(shot, 'canva')))}
           >Send everywhere</button>
@@ -604,7 +654,7 @@ export default function Mockups() {
           <div className="field-row">
             <label className="field">
               <span>Store</span>
-              <select className="input" value={brand} onChange={(e) => { setBrand(e.target.value); setSearch(''); setCollection(''); setTag(''); }}>
+              <select className="input" value={brand} onChange={(e) => { setBrand(e.target.value); setSearch(''); setCollection(''); setTag(''); setView('products'); }}>
                 {brands.length === 0 && <option value="">No stores configured</option>}
                 {brands.map((b) => <option key={b.key} value={b.key}>{b.name}</option>)}
               </select>
@@ -631,6 +681,56 @@ export default function Mockups() {
             </label>
           </div>
 
+          {hasMaps && (
+            <div className="mk-colors" style={{ marginBottom: 10 }}>
+              <button type="button" className={'mk-color' + (!showMaps ? ' on' : '')} onClick={() => setView('products')}>Products</button>
+              <button type="button" className={'mk-color' + (showMaps ? ' on' : '')} onClick={() => setView('maps')}>
+                Saved maps ({(mapInfo.maps || []).length})
+              </button>
+            </div>
+          )}
+          {showMaps ? (
+            <>
+              <div className="ledger-note mk-maps-note">
+                {mapInfo.inbox && mapInfo.inbox.connected && <>Save a map off the website and email it to <b>{mapInfo.inbox.address}</b> from an address on the Users list. The subject becomes its name.</>}
+                {mapInfo.inbox && !mapInfo.inbox.connected && <>Maps are emailed to {mapInfo.inbox.address}, but {mapInfo.inbox.address.replace(/\+[^@]*@/, '@')} is not connected. Connect it in Settings under Support mailboxes.</>}
+                {' '}
+                <button className="btn btn-ghost" type="button" onClick={() => loadMaps(brand, true)} disabled={mapInfo.checking}>
+                  {mapInfo.checking ? 'Checking email...' : 'Check email now'}
+                </button>
+              </div>
+              {mapInfo.msg && <div className="ledger-note">{mapInfo.msg}</div>}
+              {(mapInfo.rejected || []).map((r, i) => (
+                <div className="mk-dest" key={i}>
+                  <span className="mini-dot" style={{ background: 'var(--red)' }} />
+                  <span>Not saved: {r.note}</span>
+                </div>
+              ))}
+              <div className="mk-picker-head" style={{ marginTop: 10 }}>
+                <span>Saved maps</span>
+                <span className="acc-count">{filteredMaps.length} shown · {jobs.length} of {maxProducts} picked</span>
+              </div>
+              <div className="mk-grid">
+                {filteredMaps.length === 0 && (
+                  <div className="ledger-note">{mapInfo.checking ? 'Checking email...' : 'No saved maps yet.'}</div>
+                )}
+                {filteredMaps.map((p) => {
+                  const on = pickedKeys.has(jobKey(brand, p));
+                  return (
+                    <div className="mk-map" key={p.id}>
+                      <button type="button" className={'mk-item' + (on ? ' picked' : '')} onClick={() => togglePick(p)}
+                        disabled={!on && jobs.length >= maxProducts} title={p.title}>
+                        <img className="mk-thumb" src={p.image} alt="" loading="lazy" />
+                        <span className="mk-title">{p.title}</span>
+                      </button>
+                      <button type="button" className="mk-map-x" title="Remove this saved map" disabled={on}
+                        onClick={() => removeMap({ id: p.mapId, title: p.title })}>&times;</button>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : (<>
           <div className="mk-picker-head">
             <span>Active products</span>
             <span className="acc-count">
@@ -658,6 +758,7 @@ export default function Mockups() {
               );
             })}
           </div>
+          </>)}
         </aside>
 
         <section className="mk-work">
@@ -748,7 +849,7 @@ export default function Mockups() {
                     <img className="mk-job-thumb" src={job.image || job.product.image} alt="" />
                     <div className="mk-job-title">
                       <div className="li-name">{job.product.title}</div>
-                      <div className="li-sub">{brandName(job.brand)}{job.product.source === 'printify' ? ' · from the Printify mockup' : ''}</div>
+                      <div className="li-sub">{brandName(job.brand)}{job.product.source === 'printify' ? ' · from the Printify mockup' : job.product.source === 'map' ? ' · saved map' : ''}</div>
                     </div>
                     <button className="btn btn-ghost" type="button" onClick={() => removeJob(job.key)} disabled={busy} title="Remove this product">&times;</button>
                   </div>
